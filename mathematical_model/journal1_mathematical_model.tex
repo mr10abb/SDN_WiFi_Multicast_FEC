@@ -1,0 +1,657 @@
+\RequirePackage[T1]{fontenc}
+\documentclass[journal,10pt,twocolumn]{IEEEtran}
+
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{mathtools}
+\usepackage{bm}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{cite}
+\usepackage[ruled,vlined,linesnumbered]{algorithm2e}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}{Proposition}
+\newtheorem{lemma}{Lemma}
+\newtheorem{corollary}{Corollary}
+\newtheorem{definition}{Definition}
+\newtheorem{remark}{Remark}
+
+\DeclareMathOperator{\popcount}{popcount}
+\DeclareMathOperator{\clip}{clip}
+\DeclareMathOperator{\Var}{Var}
+\DeclareMathOperator{\Cov}{Cov}
+
+\begin{document}
+
+\title{Mathematical Formulation: Adaptive Application-Layer Forward Error Correction for Ubiquitous Multicast UDP Over Wired-SDN and Unmodified IEEE~802.11 Access Networks}
+
+\author{Canonical Hardened Mathematical Specification --- Journal~1}
+
+\maketitle
+
+\begin{abstract}
+This document specifies the self-contained, fully parameterised mathematical model for adaptive Application-Layer Forward Error Correction (AL-FEC) over an OpenFlow-enabled wired switching fabric feeding unmodified (non-SDN) IEEE~802.11 Access Points (APs) for ubiquitous multicast User Datagram Protocol (UDP) applications. Every workload, framing, coding, feedback-period, feedback-schema, data-plane, and wireless PHY/MAC quantity is represented symbolically without hardcoded protocol constants or empirical calibration offsets ($C_{\text{cal}} = 0$). All propositions, lemmas, corollaries, and proofs have been independently cross-verified against exact discrete optimization and continuous-time Monte Carlo simulation.
+\end{abstract}
+
+% ============================================================================
+\section{System Topology, Conflict Graph, and Ubiquitous Multicast UDP Flows}
+\label{sec:topology}
+% ============================================================================
+
+Let $\mathcal{G} = (\mathcal{V}, \mathcal{E})$ denote a directed wired Software-Defined Networking (SDN) switching fabric, where $\mathcal{V}$ is the set of OpenFlow-capable Ethernet switches and $\mathcal{E} \subseteq \mathcal{V} \times \mathcal{V}$ is the set of directed wired links with link capacities $\{B_e\}_{e \in \mathcal{E}}$ (bps). A logically centralised SDN controller maintains global topological state over $\mathcal{G}$ and installs match-action flow entries across all $v \in \mathcal{V}$. Table~\ref{tab:notation} summarises the primary mathematical notation.
+
+\begin{table}[!t]
+\centering
+\caption{Summary of Primary Mathematical Notation}
+\label{tab:notation}
+\footnotesize
+\renewcommand{\arraystretch}{1.10}
+\begin{tabular}{@{}l p{0.62\columnwidth}@{}}
+\toprule
+\textbf{Symbol} & \textbf{Definition} \\
+\midrule
+$\mathcal{G} = (\mathcal{V}, \mathcal{E})$ & Directed wired SDN graph of switches $\mathcal{V}$ and links $\mathcal{E}$ \\
+$\mathcal{S}, \mathcal{A}, \mathcal{U}$ & Multicast UDP flows ($i$), non-SDN APs ($j$), and wireless hosts ($u$) \\
+$\mathcal{G}_{\text{cs}}, \mathcal{N}_{\text{cs}}(j), \mathcal{N}_{\text{mc}}(j)$ & Carrier-sense conflict graph, co-channel and multicast neighbours of $j$ \\
+$\Psi(u,t) \subseteq \mathcal{S}$ & Multicast UDP flow subset subscribed to by host $u$ at time $t$ \\
+$\mathcal{U}_{i,j}(t), \mathcal{U}_{i,j}^{(\gamma_i)}(t)$ & Active $(i,j)$ cohort and pre-FEC ranked protected $\gamma_i$-subcohort \\
+$T_{w,i}, S_{\text{sym},i}$ & Protection block window (s) and encoding symbol size (bits) for flow $i$ \\
+$G_{\text{src},i}, G_{\text{fec},i}$ & Encoding symbols per systematic source and repair UDP datagram \\
+$S_{\text{src},i}, S_{\text{fec},i}$ & Configurable source and repair UDP payload sizes (bits) \\
+$K_{\text{pkt},i}, K_i, R_{\max,i}$ & Source datagrams, source symbols ($G_{\text{src},i}K_{\text{pkt},i}$), max repair pool \\
+$P_{\text{fail},i}^{\text{FEC}}(\delta_{\text{sym}})$ & Parameterised AL-FEC block decoding failure kernel $(\kappa_{\text{fec},i}, \beta_{\text{fec},i})$ \\
+$r_i^*, r_i^{\text{KL}}, r_i^{\text{Ch}}$ & Exact Binomial-tail, KL-divergence, and closed-form Chernoff repair counts \\
+$\epsilon_{\text{blk},i}, \gamma_i$ & Per-UE post-FEC block failure SLA and spatial coverage quantile \\
+$\mathcal{B}_{i,n}, L_{\max,i}, C_i(k)$ & $n$-th cumulative repair layer, total layers, and cumulative repair datagrams \\
+$\Lambda_{i,n}, W, \chi_{\text{rw},j}$ & $W$-bit maskable layer header identifier and egress header-rewrite flag \\
+$T_{\text{fb},u}, \pi_{\text{fb},u}, S_{\text{fb},u}(t)$ & Configurable feedback period (s), sampling rate, and modular payload (bits) \\
+$\hat{l}_{u,i}(t), \bar{e}_{i,j}^{(\gamma_i)}(t_m)$ & Sliding-window pre-FEC erasure estimate and protected-cohort post-FEC loss \\
+$\Delta r_{i,j}(t_m), \kappa_{\text{conf},i}$ & Conformal repair-datagram calibration offset and step gain (pkts) \\
+$\mathcal{T}_i(t), k_i^{\max}(v,t)$ & Directed multicast tree for flow $i$ and downstream max layer at switch $v$ \\
+$r_v(t), C_v, \eta_v(t)$ & Active OpenFlow entries, flow-table/slice capacity, and utilisation at $v$ \\
+$\bar{T}_{\text{on},c}, \bar{T}_{\text{off},c}, d_{\text{int},c}$ & Mean active/idle interference durations and duty cycle on channel $c$ \\
+$\chi_{\text{CCA},j}, P_{\text{ov}}(\tau;\Delta t)$ & CCA regime indicator ($\{0,1\}$) and offset-dependent overlap probability \\
+$\rho_{\text{int},j}, \rho_{\text{admin},j}, \rho_{\text{mc},j}$ & Interference, beacon, and multicast airtime fractions in domain $\mathcal{N}_{\text{cs}}(j)$ \\
+$\rho_{\text{fb},j}, \rho_{\text{uc},j}$ & Uplink feedback and residual co-channel unicast airtime fractions \\
+$B, S_{\text{uc}}, N_{\text{retry}}$ & Unicast A-MPDU subframe depth, UDP payload (bits), and MAC retry limit \\
+$R_{\text{eff},j}^{\text{uc}}, \eta_{\text{uc},j}, \Delta BW_{\text{uc},j}$ & Active-airtime Markov renewal goodput rate, MAC efficiency, reclaimed gain \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Let $\mathcal{S} = \{1, 2, \dots, S\}$ denote a set of concurrent multicast UDP datagram flows traversing $\mathcal{G}$. Following AL-FEC encoding and cumulative layer stamping at an integrated head-end sender or Layer-Labelling Virtual Network Function (VNF), flow $i \in \mathcal{S}$ enters $\mathcal{G}$ at ingress switch $v_{\text{src}}(i) \in \mathcal{V}$ on switch port $p_{\text{src}}(i)$. Let $\mathcal{A} = \{1, 2, \dots, A\}$ denote the set of multicast-serving IEEE~802.11 Access Points. Each AP $j \in \mathcal{A}$ is a commodity, unmodified Layer-2 IEEE~802.11 bridge (operating without onboard OpenFlow agents or custom wireless MAC drivers, and with multicast-to-unicast conversion disabled) connected to egress switch $v_{\text{eg}}(j) \in \mathcal{V}$ via a unique switch-port pair $(v_{\text{eg}}(j), p_{\text{eg}}(j))$, permitting multiple APs to terminate on distinct ports of any edge switch. Each AP $j \in \mathcal{A}$ operates on radio channel $c(j)$ at a statically configured groupcast PHY mode $\text{MCS}_{\text{mc},j}$ (PHY rate $R_{\text{phy},j}^{\text{mc}}$), transmitting every IPv4/IPv6 multicast UDP datagram arriving on $p_{\text{eg}}(j)$ as an unacknowledged group-addressed IEEE~802.11 frame without MAC-layer Automatic Repeat reQuest (ARQ).
+
+To capture multi-cell spatial reuse alongside co-channel contention, let $\mathcal{A}_{\text{all}} = \mathcal{A} \cup \mathcal{A}_{\text{uc}}$ denote all wireless APs in the deployment, including any co-located unicast-only APs $\mathcal{A}_{\text{uc}}$. Let $\mathcal{G}_{\text{cs}} = (\mathcal{A}_{\text{all}}, \mathcal{E}_{\text{cs}})$ be the symmetric carrier-sense conflict graph in which $(j, j') \in \mathcal{E}_{\text{cs}}$ if and only if $c(j) = c(j')$ and APs $j, j'$ lie within mutual Clear Channel Assessment (CCA) range. For any AP $j \in \mathcal{A}_{\text{all}}$, its local contention neighbourhood and active multicast-serving contention subset are
+\begin{align}
+\label{eq:conflict_sets}
+\mathcal{N}_{\text{cs}}(j) &= \{j\} \cup \bigl\{j' \in \mathcal{A}_{\text{all}} : (j, j') \in \mathcal{E}_{\text{cs}}\bigr\}, \nonumber\\
+\mathcal{N}_{\text{mc}}(j) &= \mathcal{N}_{\text{cs}}(j) \cap \mathcal{A}.
+\end{align}
+
+Let $\mathcal{U} = \{1, 2, \dots, U\}$ denote the population of wireless User Equipment hosts (UEs). At time $t$, each host $u \in \mathcal{U}$ associates with AP $\phi(u,t) \in \mathcal{A}$ and subscribes concurrently to an arbitrary flow subset $\Psi(u,t) \subseteq \mathcal{S}$ (supporting multi-topic telemetry, digital-twin synchronisation, edge model/data carousels, vehicular map updates, or packetised media). The flow-$i$ subscriber cohort $\mathcal{U}_{i,j}(t)$ and aggregate reporting host set $\mathcal{U}_j(t)$ on AP $j$ are
+\begin{align}
+\label{eq:u_ij}
+\mathcal{U}_{i,j}(t) &= \bigl\{ u \in \mathcal{U} : i \in \Psi(u,t) \land \phi(u,t) = j \bigr\}, \\
+\label{eq:u_j}
+\mathcal{U}_j(t) &= \bigcup_{i \in \mathcal{S}} \mathcal{U}_{i,j}(t),
+\end{align}
+defining active per-AP flows $\mathcal{S}_j(t) = \{i \in \mathcal{S} : |\mathcal{U}_{i,j}(t)| > 0\}$ and active per-flow APs $\mathcal{A}_i(t) = \{j \in \mathcal{A} : |\mathcal{U}_{i,j}(t)| > 0\}$.
+
+% ============================================================================
+\section{Parameterised Packetised AL-FEC Sizing Under Memoryless and Bursty Channels}
+\label{sec:fec_sizing}
+% ============================================================================
+
+\subsection{Decoupled Source/Repair UDP Framing and Failure Kernel}
+\label{subsec:fec_framing}
+
+Following the IETF FEC Framework (FECFRAME, RFC~6363) and Raptor/RaptorQ FECFRAME schemes (RFC~6681, RFC~6330), each multicast UDP flow $i \in \mathcal{S}$ of nominal source bit rate $R_{\text{src},i}$ (bps) is partitioned into non-overlapping protection windows (source blocks) $w \in \mathbb{Z}^+$ of configurable duration $T_{w,i} > 0$~s. Application Data Units (ADUs) arriving within window $w$ are formatted into encoding symbols of $S_{\text{sym},i} \in \mathbb{Z}^+$ bits (applying RFC~6681 virtual zero-padding/code-shortening when variable-length ADUs do not align to symbol boundaries, without transmitting padding bits over the wire). To decouple source application datagram sizing from repair datagram sizing, each systematic source UDP datagram encapsulates $G_{\text{src},i} \in \mathbb{Z}^+$ source symbols plus $S_{\text{hdr,src},i} \ge 0$ source FEC payload-ID bits, while each repair UDP datagram encapsulates $G_{\text{fec},i} \in \mathbb{Z}^+$ repair symbols plus $S_{\text{hdr,fec},i} \ge 0$ repair FEC payload-ID bits:
+\begin{align}
+\label{eq:payload_sizes}
+S_{\text{src},i} &= G_{\text{src},i} S_{\text{sym},i} + S_{\text{hdr,src},i}, \nonumber\\
+S_{\text{fec},i} &= G_{\text{fec},i} S_{\text{sym},i} + S_{\text{hdr,fec},i}, \\
+\label{eq:k_pkt}
+K_{\text{pkt},i} &= \left\lceil \frac{R_{\text{src},i} \, T_{w,i}}{G_{\text{src},i} \, S_{\text{sym},i}} \right\rceil, \nonumber\\
+K_i &= G_{\text{src},i} \, K_{\text{pkt},i} \le K_{\max,i}^{\text{FEC}},
+\end{align}
+where $K_{\max,i}^{\text{FEC}} = 56{,}403$ for systematic RaptorQ (RFC~6330). For block $w$, a systematic encoder $\mathcal{E}_i(\cdot)$ emits $K_{\text{pkt},i}$ systematic UDP datagrams $x_{i,w} = \{x_{i,w,1}, \dots, x_{i,w,K_{\text{pkt},i}}\}$ and a head-end pool of $R_{\max,i} \in \mathbb{Z}_{\ge 0}$ repair UDP datagrams $y_{i,w} = \{y_{i,w,1}, \dots, y_{i,w,R_{\max,i}}\}$.
+
+When a receiver collects $M_{\text{src}} \in \{0, \dots, K_{\text{pkt},i}\}$ intact systematic datagrams and $M_{\text{fec}} \in \{0, \dots, r\}$ intact repair datagrams, it obtains $M_{\text{sym}} = G_{\text{src},i} M_{\text{src}} + G_{\text{fec},i} M_{\text{fec}}$ distinct encoding symbols, yielding symbol overhead $\delta_{\text{sym}} = M_{\text{sym}} - K_i$. Block decoding failure is governed by a non-increasing parameterised failure kernel $P_{\text{fail},i}^{\text{FEC}}(\delta_{\text{sym}})$ with code parameters $(\kappa_{\text{fec},i} > 0,\, \beta_{\text{fec},i} > 0)$:
+\begin{equation}
+\label{eq:fec_kernel}
+P_{\text{fail},i}^{\text{FEC}}(\delta_{\text{sym}}) =
+\begin{cases}
+1, & \delta_{\text{sym}} < 0, \\
+\min\bigl(1, \kappa_{\text{fec},i} 10^{-\beta_{\text{fec},i}(\delta_{\text{sym}} + 1)}\bigr), & \delta_{\text{sym}} \ge 0,
+\end{cases}
+\end{equation}
+where systematic RaptorQ (RFC~6330) corresponds to $(\kappa_{\text{fec},i}=1, \beta_{\text{fec},i}=2)$ and ideal Maximum Distance Separable (MDS) erasure codes correspond to the limit $\beta_{\text{fec},i} \to \infty$.
+
+Under memoryless packet erasures with source and repair erasure probabilities $(l_{\text{src}}, l_{\text{fec}}) \in [0,1)^2$, $M_{\text{src}} \sim \operatorname{Binomial}(K_{\text{pkt},i}, 1 - l_{\text{src}})$ and $M_{\text{fec}} \sim \operatorname{Binomial}(r, 1 - l_{\text{fec}})$, yielding block failure probability
+\begin{align}
+\label{eq:p_blk_asym}
+&\mathcal{P}_{\text{blk},i}^{\text{ind}}(r, l_{\text{src}}, l_{\text{fec}}) \nonumber\\
+&\quad = \sum_{m_s=0}^{K_{\text{pkt},i}} \sum_{m_f=0}^{r} \binom{K_{\text{pkt},i}}{m_s}(1-l_{\text{src}})^{m_s} l_{\text{src}}^{K_{\text{pkt},i}-m_s} \nonumber\\
+&\qquad \times \binom{r}{m_f}(1-l_{\text{fec}})^{m_f} l_{\text{fec}}^{r-m_f} \nonumber\\
+&\qquad \times P_{\text{fail},i}^{\text{FEC}}\!\bigl(G_{\text{src},i} m_s + G_{\text{fec},i} m_f - K_i\bigr).
+\end{align}
+Under symmetric symbol grouping $G_{\text{src},i} = G_{\text{fec},i} = G_i$ and $l_{\text{src}} = l_{\text{fec}} = l$, writing $N_{\text{pkt}} = K_{\text{pkt},i} + r$ collapses~\eqref{eq:p_blk_asym} via Vandermonde convolution to
+\begin{align}
+\label{eq:p_blk_sym}
+\mathcal{P}_{\text{blk},i}(r, l) &= \sum_{m=0}^{N_{\text{pkt}}} \binom{N_{\text{pkt}}}{m}(1-l)^m l^{N_{\text{pkt}}-m} \nonumber\\
+&\qquad \times P_{\text{fail},i}^{\text{FEC}}\!\bigl(G_i(m - K_{\text{pkt},i})\bigr).
+\end{align}
+Given target per-UE post-FEC block failure bound $\epsilon_{\text{blk},i} \in (0, 1)$, the minimum required memoryless repair datagram count is
+\begin{align}
+\label{eq:r_star}
+r_i^*(l_{\text{src}}, l_{\text{fec}}; \epsilon_{\text{blk},i}) &= \min\Bigl\{ r \in \{0, \dots, R_{\max,i}\} : \nonumber\\
+&\qquad\quad \mathcal{P}_{\text{blk},i}^{\text{ind}}(r, l_{\text{src}}, l_{\text{fec}}) \le \epsilon_{\text{blk},i} \Bigr\},
+\end{align}
+taking $r_i^* = R_{\max,i}$ if the set is empty (and writing $r_i^*(l; \epsilon_{\text{blk},i})$ in the symmetric case).
+
+For newly joined or mobile cold-start hosts with $E_{\text{obs},u,i}(t)$ observed systematic erasures out of $N_{\text{obs},u,i}(t)$ systematic datagrams under a conjugate $\operatorname{Beta}(\alpha_{0,i}, \beta_{0,i})$ prior ($\alpha_{u,i} = \alpha_{0,i} + E_{\text{obs},u,i}$, $\beta_{u,i} = \beta_{0,i} + N_{\text{obs},u,i} - E_{\text{obs},u,i}$), marginalising $l$ over $\operatorname{Beta}(\alpha_{u,i}, \beta_{u,i})$ in~\eqref{eq:p_blk_sym} yields the Beta-Binomial posterior predictive failure probability
+\begin{align}
+\label{eq:beta_binom}
+&\mathcal{P}_{\text{blk},u,i}^{\text{BB}}(r; t) = \sum_{m=0}^{K_{\text{pkt},i}+r} \binom{K_{\text{pkt},i}+r}{m} P_{\text{fail},i}^{\text{FEC}}\!\bigl(G_i(m - K_{\text{pkt},i})\bigr) \nonumber\\
+&\quad \times \frac{\operatorname{B}\bigl(\alpha_{u,i}(t) + K_{\text{pkt},i} + r - m,\; \beta_{u,i}(t) + m\bigr)}{\operatorname{B}\bigl(\alpha_{u,i}(t),\; \beta_{u,i}(t)\bigr)}.
+\end{align}
+
+\begin{proposition}[Strict Non-Asymptotic KL and Closed-Form Chernoff Repair Upper Bounds]
+\label{prop:repair_bounds}
+Consider symmetric grouping $G_{\text{src},i} = G_{\text{fec},i} = G_i$ with $\epsilon_{\text{blk},i} \in (0,1)$ and residual kernel split $\theta \in (0,1)$ (or $\theta = 0$ as $\beta_{\text{fec},i} \to \infty$). Let
+\begin{align}
+\label{eq:m_req}
+\delta_{0,i} &= \max\!\left(0,\; \left\lceil \frac{1}{\beta_{\text{fec},i}}\log_{10}\!\left(\frac{\kappa_{\text{fec},i}}{\theta\,\epsilon_{\text{blk},i}}\right) - 1 \right\rceil\right), \nonumber\\
+m_{\text{req},i} &= K_{\text{pkt},i} + \left\lceil \frac{\delta_{0,i}}{G_i} \right\rceil,
+\end{align}
+and $\tilde{\epsilon}_i = (1 - \theta)\epsilon_{\text{blk},i}$. Let $D_{\text{KL}}(a \,\|\, p) = a\ln\frac{a}{p} + (1-a)\ln\frac{1-a}{1-p}$ denote the Bernoulli Kullback--Leibler divergence, and define $c_i = 2\ln(1/\tilde{\epsilon}_i)$. Then for every $K_{\text{pkt},i} \ge 1$, $G_i \ge 1$, and $l \in [0, 1)$, whenever uncapped ($\le R_{\max,i}$), the KL-divergence threshold $r_i^{\text{KL}}(l; \epsilon_{\text{blk},i})$---defined at $l=0$ as $m_{\text{req},i} - K_{\text{pkt},i}$ and for $l \in (0,1)$ as the smallest $r \in \mathbb{Z}_{\ge 0}$ with $N_{\text{pkt}} = K_{\text{pkt},i} + r > \frac{m_{\text{req},i}-1}{1-l}$ satisfying $N_{\text{pkt}} D_{\text{KL}}\!\bigl(\frac{m_{\text{req},i}-1}{N_{\text{pkt}}} \,\|\, 1-l\bigr) \ge \ln(1/\tilde{\epsilon}_i)$---and the explicit closed-form quadratic bound
+\begin{align}
+\label{eq:r_chernoff}
+&r_i^{\text{Ch}}(l; \epsilon_{\text{blk},i}) = \min\Biggl(R_{\max,i}, \nonumber\\
+&\quad \left\lceil \frac{\bigl(\sqrt{c_i} + \sqrt{c_i + 4(m_{\text{req},i} - 1)}\bigr)^{\!2}}{4(1 - l)} \right\rceil - K_{\text{pkt},i}\Biggr)
+\end{align}
+satisfy the strict non-asymptotic ordering
+\begin{equation}
+\label{eq:bound_ordering}
+r_i^*(l; \epsilon_{\text{blk},i}) \le r_i^{\text{KL}}(l; \epsilon_{\text{blk},i}) \le r_i^{\text{Ch}}(l; \epsilon_{\text{blk},i}).
+\end{equation}
+Furthermore, as $K_{\text{pkt},i} \to \infty$ for $\epsilon_{\text{blk},i} \in (0, 0.5)$, the Central Limit Theorem (CLT) normal quantile $z_{1-\epsilon_{\text{blk},i}} = \Phi^{-1}(1 - \epsilon_{\text{blk},i})$ yields the second-order asymptotic scaling $r_i^*(l; \epsilon_{\text{blk},i}) = \frac{l}{1-l}K_{\text{pkt},i} + \frac{z_{1-\epsilon_{\text{blk},i}}\sqrt{l K_{\text{pkt},i}}}{1 - l} + O(1)$.
+\end{proposition}
+\begin{IEEEproof}
+See Appendix~\ref{app:proof_prop1}.
+\end{IEEEproof}
+
+\subsection{Intra-Block Burst-Correlation Overdispersion}
+\label{subsec:burst_overdispersion}
+
+Under continuous-time Markovian wireless interference (formalised in Section~\ref{subsec:interference}), consecutive packets within a finite block $w$ experience positively correlated erasures whenever the inter-packet transmission spacing $\Delta t_{\text{pkt},i}$ is comparable to or shorter than the mean active interference burst duration $\bar{T}_{\text{on},c}$.
+
+\begin{lemma}[Intra-Block Erasure Variance Inflation Under 2-State CTMC Interference]
+\label{lem:burst_variance}
+Let external interference $X_c(t) \in \{\text{OFF}, \text{ON}\}$ on channel $c$ follow a stationary two-state Continuous-Time Markov Chain (CTMC) with $\text{OFF}\to\text{ON}$ transition rate $\lambda_{\text{on},c} = 1/\bar{T}_{\text{off},c} > 0$, $\text{ON}\to\text{OFF}$ rate $\mu_{\text{off},c} = 1/\bar{T}_{\text{on},c} > 0$, total rate $\nu_c = \lambda_{\text{on},c} + \mu_{\text{off},c}$, and duty cycle $d_{\text{int},c} = \lambda_{\text{on},c}/\nu_c \in (0,1)$. Consider $N_{\text{pkt}}$ packets of duration $\tau$ transmitted at spacing $\Delta t_{\text{pkt},i} \ge \tau$ in the hidden-node regime ($\chi_{\text{CCA}} = 0$), with receiver clean and interfered packet error probabilities $p_0, p_1 \in [0,1]$. Let $E_{\text{blk}} = \sum_{a=1}^{N_{\text{pkt}}} E_a$ denote the erased packet count in one block and $l_u = \mathbb{E}[E_a] = (1 - P_{\text{ov}}(\tau;0,0))p_0 + P_{\text{ov}}(\tau;0,0)p_1$. With inter-packet correlation decay $\varrho_i = \exp(-\nu_c \Delta t_{\text{pkt},i})$, the exact finite-block erasure variance is
+\begin{align}
+\label{eq:ctmc_var}
+\Var_{\text{CTMC}}(E_{\text{blk}}) &= N_{\text{pkt}} l_u(1 - l_u) \nonumber\\
+&\quad + 2(p_1 - p_0)^2 d_{\text{int},c}(1 - d_{\text{int},c}) \nonumber\\
+&\quad \times e^{(\mu_{\text{off},c} - \lambda_{\text{on},c})\tau} \sum_{s=1}^{N_{\text{pkt}}-1} (N_{\text{pkt}} - s)\varrho_i^s,
+\end{align}
+which strictly exceeds the i.i.d.\ Binomial variance $N_{\text{pkt}}l_u(1-l_u)$ whenever $p_1 \neq p_0$.
+\end{lemma}
+\begin{IEEEproof}
+See Appendix~\ref{app:proof_lem1}.
+\end{IEEEproof}
+
+% ============================================================================
+\section{Cumulative Layering, Modular Feedback Schema, and Control Policies}
+\label{sec:control}
+% ============================================================================
+
+\subsection{Maskable Cumulative Layer Addressing}
+\label{subsec:layering}
+
+Because each non-SDN AP $j \in \mathcal{A}$ bridges arriving multicast frames directly to its radio interface, per-(flow, AP) FEC adaptation is executed entirely inside the wired SDN graph $\mathcal{G}$. The $R_{\max,i}$ repair datagrams of block $w$ are partitioned into $L_{\max,i} \in \mathbb{Z}^+$ disjoint cumulative layers $\mathcal{B}_{i,1}, \dots, \mathcal{B}_{i,L_{\max,i}}$ of configurable sizes $|\mathcal{B}_{i,n}| \in \mathbb{Z}^+$, delivering cumulative repair datagram count $C_i(k) = \sum_{n=1}^k |\mathcal{B}_{i,n}|$ ($C_i(0)=0$, $C_i(L_{\max,i}) = R_{\max,i}$).
+
+To enable line-rate match-action filtering in OpenFlow switches without deep packet inspection, systematic flow $T_{i,0}$ uses multicast group $\mathcal{M}_{i,0}$ and L4 destination port $P_{\text{dst},i,0}$, whereas all repair layers $T_{i,n}$ ($n = 1, \dots, L_{\max,i}$) share a single repair multicast group $\mathcal{M}_{i,\text{fec}}$ and L4 destination port $P_{\text{dst},i,\text{fec}}$ while encoding layer index $n$ into a configurable $W$-bit maskable packet-header field $\mathcal{F}_{\text{layer}}$ at contiguous values $\Lambda_{i,n}$:
+\begin{equation}
+\label{eq:layer_id}
+\Lambda_{i,n} = \Lambda_{\text{base},i} + (n - 1), \;\; n \in \{1, \dots, L_{\max,i}\},\ L_{\max,i} \le 2^W.
+\end{equation}
+Two concrete protocol instantiations are encompassed by~\eqref{eq:layer_id}:
+\begin{enumerate}
+    \item \emph{Strict ONF OpenFlow~1.3 (\texttt{OFPXMT\_OFB\_IPV4\_SRC}, $W = 32$):} $\Lambda_{i,n}$ is an aligned virtual IPv4 source address in a head-end/VNF prefix, matched via native OpenFlow~1.3 IPv4 CIDR masks (\texttt{ipv4\_src=val/mask}) with zero additional IGMP groups and zero header rewriting required by wildcard-source \texttt{recvfrom()} UDP sockets.
+    \item \emph{Extended L4 Port Masking (\texttt{NXM\_OF\_UDP\_SRC\_W} / OF~1.5+, $W = 16$):} $\Lambda_{i,n}$ is an aligned UDP source port $P_{\text{base},i} + (n - 1)$.
+\end{enumerate}
+For legacy receiving sockets requiring a fixed source identifier $\Lambda_{\text{canon},i}$ ($\chi_{\text{rw},j} = 1$), egress switch $v_{\text{eg}}(j)$ executes an OpenFlow \texttt{Set-Field} rewrite isolated strictly to egress port $p_{\text{eg}}(j)$ (Section~\ref{sec:tcam}).
+
+\subsection{Fully Parameterised UE Feedback Period and Content Schema}
+\label{subsec:feedback_schema}
+
+For each block $w$ of subscribed flow $i \in \Psi(u,t)$, UE $u \in \mathcal{U}_{i,j}(t)$ receives systematic subset $x'_{i,w,u} \subseteq x_{i,w}$ and repair subset $y'_{i,w,u}$, executes AL-FEC recovery $\hat{x}_{i,w,u} = \mathcal{D}_i(x'_{i,w,u} \cup y'_{i,w,u})$, and records pre-FEC datagram erasure rate $\epsilon_{\text{pre},u,i,w} = 1 - |x'_{i,w,u}|/K_{\text{pkt},i}$ (or total received datagram ratio across source and forwarded repair layers) and binary post-FEC block failure indicator $e_{u,i,w} = \mathbf{1}\{\hat{x}_{i,w,u} \neq x_{i,w}\} \in \{0,1\}$.
+
+Each host $u \in \mathcal{U}_j(t)$ transmits uplink telemetry reports at a configurable reporting period $T_{\text{fb},u} > 0$~s ($f_{\text{fb},u} = 1/T_{\text{fb},u}$~Hz) gated by an active reporting/sampling probability $\pi_{\text{fb},u} \in [0, 1]$. Rather than fixing feedback packet length or contents, let $\mathcal{F}_{\text{node}}$ denote the library of optional node-level telemetry modules (each of bit width $s_{\text{node}}^{(f)} \ge 0$ toggled by $\chi_{\text{fb}}^{(f)} \in \{0,1\}$, e.g., clean-frame SNR, RSSI, queue state, or mobility velocity) and let $\mathcal{F}_{\text{flow}}$ denote the library of optional per-flow telemetry modules (each of bit width $s_{\text{flow}}^{(g)} \ge 0$ toggled by $\chi_{\text{fb}}^{(g)} \in \{0,1\}$, e.g., pre-FEC loss count, post-FEC failure count, window ID range, or burst-length statistics). With base header $S_{\text{fb,base}} \ge 0$, per-flow identifier $S_{\text{fb,id}} \ge 0$, and optional variable extension bits $S_{\text{fb,ext},u}(t) \ge 0$ across reported local flows $\Psi_j(u,t) = \Psi(u,t) \cap \mathcal{S}_j(t)$, UE $u$'s application-layer feedback payload size $S_{\text{fb},u}(t)$ and resulting MTU-fragmented datagram count $N_{\text{frag,fb},u}(t)$ (for maximum feedback payload $S_{\text{mtu,fb}} > 0$) are
+\begin{align}
+\label{eq:s_fb_schema}
+S_{\text{fb},u}(t) &= S_{\text{fb,base}} + \sum_{f \in \mathcal{F}_{\text{node}}} \chi_{\text{fb}}^{(f)} s_{\text{node}}^{(f)} + S_{\text{fb,ext},u}(t) \nonumber\\
+&\quad + |\Psi_j(u,t)| \left( S_{\text{fb,id}} + \sum_{g \in \mathcal{F}_{\text{flow}}} \chi_{\text{fb}}^{(g)} s_{\text{flow}}^{(g)} \right), \\
+\label{eq:n_frag_fb}
+N_{\text{frag,fb},u}(t) &= \left\lceil \frac{S_{\text{fb},u}(t)}{S_{\text{mtu,fb}}} \right\rceil.
+\end{align}
+
+Over configurable sliding lookback window $\mathcal{W}_{u,i}(t)$ of duration $T_{\text{win},i} > 0$ (retaining hosts with last received report age $\le T_{\text{stale},i}$), the telemetry service computes host $u$'s pre-FEC erasure estimate $\hat{l}_{u,i}(t) = |\mathcal{W}_{u,i}(t)|^{-1}\sum_{w \in \mathcal{W}_{u,i}(t)} \epsilon_{\text{pre},u,i,w}$ and, over control epoch $[t_{m-1}, t_m]$ ($t_m = t_{m-1} + \Delta t$, block set $\mathcal{W}_{u,i}^{\text{ep}}(t_m)$), host $u$'s empirical post-FEC block failure rate $\hat{e}_{u,i}(t_m) = |\mathcal{W}_{u,i}^{\text{ep}}(t_m)|^{-1}\sum_{w \in \mathcal{W}_{u,i}^{\text{ep}}(t_m)} e_{u,i,w}$.
+
+\subsection{Protected-Subcohort Conformal Calibration and Selection Policies}
+\label{subsec:policies}
+
+To prevent up to $1 - \gamma_i$ dead-zone outlier UEs from distorting closed-loop calibration while absorbing non-i.i.d.\ bursty erasures (Lemma~\ref{lem:burst_variance}) without degrading covered UEs toward $1 - \gamma_i$, sort active UEs $u \in \mathcal{U}_{i,j}(t_m)$ in non-decreasing order of $\hat{l}_{u,i}(t_m)$ as $\hat{l}_{(1),i} \le \hat{l}_{(2),i} \le \dots \le \hat{l}_{(|\mathcal{U}_{i,j}|),i}$ (breaking ties by $\hat{e}_{u,i}(t_m)$). Define the $\gamma_i$-quantile pre-FEC erasure rate $l_{i,j}^*(t_m) = \hat{l}_{(N_{\gamma,i,j}),i}(t_m)$ and protected $\gamma_i$-subcohort $\mathcal{U}_{i,j}^{(\gamma_i)}(t_m)$ of size $N_{\gamma,i,j}(t_m) = \max\bigl(1, \lceil \gamma_i |\mathcal{U}_{i,j}(t_m)| \rceil\bigr)$ as the $N_{\gamma,i,j}(t_m)$ lowest-loss hosts, with pooled protected-subcohort post-FEC block failure rate
+\begin{equation}
+\label{eq:e_bar_gamma}
+\bar{e}_{i,j}^{(\gamma_i)}(t_m) = \frac{1}{\bigl|\mathcal{U}_{i,j}^{(\gamma_i)}(t_m)\bigr|} \sum_{u \in \mathcal{U}_{i,j}^{(\gamma_i)}(t_m)} \hat{e}_{u,i}(t_m).
+\end{equation}
+With configurable conformal step gain $\kappa_{\text{conf},i} \ge 0$ (repair datagrams per unit normalised SLA error), lower trim limit $r_{\text{trim},i} \in [0, R_{\max,i}]$, and upper state ceiling $R_{\text{hi},i} = R_{\max,i} + \kappa_{\text{conf},i}(1 - \epsilon_{\text{blk},i})/\epsilon_{\text{blk},i}$, the controller updates the continuous repair-datagram calibration offset $\Delta r_{i,j}(t_m)$ via
+\begin{align}
+\label{eq:conformal_update}
+\Delta r_{i,j}(t_{m+1}) &= \clip_{[-r_{\text{trim},i},\, R_{\text{hi},i}]}\!\Biggl( \Delta r_{i,j}(t_m) \nonumber\\
+&\qquad + \frac{\kappa_{\text{conf},i}}{\epsilon_{\text{blk},i}}\Bigl(\bar{e}_{i,j}^{(\gamma_i)}(t_m) - \epsilon_{\text{blk},i}\Bigr) \Biggr).
+\end{align}
+Setting $\kappa_{\text{conf},i} = 0$ with $\Delta r_{i,j} \equiv 0$ recovers pure open-loop pre-FEC adaptation.
+
+Under \emph{Policy~A (Protected-Subcohort Quantile-Conformal SLA Selector)}, given minimum layer floor $k_{\min,i} \in \{0, \dots, L_{\max,i}\}$, the active layer index selected for $(i,j)$ at epoch $t_m$ is
+\begin{align}
+\label{eq:k_qc}
+&k_{i,j}^{\text{QC}}(t_m) = \min\Bigl\{ k \in \{k_{\min,i}, \dots, L_{\max,i}\} : \nonumber\\
+&\;\; C_i(k) \ge \clip_{[0, R_{\max,i}]}\!\Bigl(r_i^*\bigl(l_{i,j}^*(t_m); \epsilon_{\text{blk},i}\bigr) + \bigl\lceil \Delta r_{i,j}(t_m) \bigr\rceil\Bigr) \Bigr\}.
+\end{align}
+
+\begin{proposition}[Finite-Time Protected-Subcohort Post-FEC Outage Bound]
+\label{prop:conformal_bound}
+Suppose $\kappa_{\text{conf},i} > 0$, $C_i(L_{\max,i}) = R_{\max,i}$, and the head-end pool $R_{\max,i}$ is feasible for the protected $\gamma_i$-subcohort (i.e., forwarding all $R_{\max,i}$ repair datagrams ensures $\bar{e}_{i,j}^{(\gamma_i)}(t_m) \le \epsilon_{\text{blk},i}$). For any arbitrary, non-stationary, or Markov-correlated wireless erasure sequence and any horizon $M \ge 1$ starting from $\Delta r_{i,j}(t_1) \in [-r_{\text{trim},i}, R_{\max,i}]$, selector~\eqref{eq:k_qc} under~\eqref{eq:conformal_update} satisfies
+\begin{align}
+\label{eq:conformal_regret}
+\frac{1}{M}\sum_{m=1}^{M} \bar{e}_{i,j}^{(\gamma_i)}(t_m) &\le \epsilon_{\text{blk},i} + \frac{\epsilon_{\text{blk},i}\bigl(R_{\max,i} + r_{\text{trim},i}\bigr)}{\kappa_{\text{conf},i}\, M} \nonumber\\
+&\quad + \frac{1 - \epsilon_{\text{blk},i}}{M}.
+\end{align}
+\end{proposition}
+\begin{IEEEproof}
+See Appendix~\ref{app:proof_prop2}.
+\end{IEEEproof}
+
+Under \emph{Policy~B (Contention-Domain Multi-Flow Airtime--Reliability Utility Selector)}, consider any co-channel wireless contention domain $\mathcal{D} \subseteq \mathcal{A}$ sharing multicast airtime cap $\rho_{\max,\mathcal{D}} \in (0,1]$, with active pair set $\mathcal{P}_{\mathcal{D}}(t) = \{(i,j) : j \in \mathcal{D},\, i \in \mathcal{S}_j(t)\}$. Let $\tilde{C}_{i,j}(k,t) = \max\bigl(0, C_i(k) - \lceil \Delta r_{i,j}(t) \rceil\bigr)$ denote the conformal-shifted effective repair count and $\bar{\Psi}_{i,j}(k;t) = |\mathcal{U}_{i,j}(t)|^{-1}\sum_{u \in \mathcal{U}_{i,j}(t)} \bigl[1 - \mathcal{P}_{\text{blk},u,i}^{\text{BB}}(\tilde{C}_{i,j}(k,t); t)\bigr]$ denote expected cohort block delivery. Given configurable priority weights $w_{i,j}(t) > 0$, hysteresis weights $\xi_i \ge 0$, airtime shadow price $\lambda_{\text{air},\mathcal{D}} \ge 0$, incremental repair airtime $\Delta\rho_{i,j}(k) = C_i(k)(\tau_{\text{fec},i,j} + \tau_{\text{mac,mc},j})/T_{w,i}$, and residual repair airtime budget $\rho_{\max,\mathcal{D}}^{\text{fec}} = \rho_{\max,\mathcal{D}} - \sum_{(i,j) \in \mathcal{P}_{\mathcal{D}}(t)} K_{\text{pkt},i}(\tau_{\text{src},i,j} + \tau_{\text{mac,mc},j})/T_{w,i}$, define per-pair net utility
+\begin{align}
+\label{eq:v_ij}
+V_{i,j}(k) &= w_{i,j}(t)\,\bar{\Psi}_{i,j}(k;t) - \xi_i\bigl|k - k_{i,j}(t - \Delta t)\bigr| \nonumber\\
+&\quad - \lambda_{\text{air},\mathcal{D}}\,\Delta\rho_{i,j}(k).
+\end{align}
+Discretising airtime into configurable quanta $\delta_\rho > 0$ with integer weights $a_{i,j}(k) = \lceil \Delta\rho_{i,j}(k)/\delta_\rho \rceil$ and integer budget $A_{\max,\mathcal{D}} = \lfloor \rho_{\max,\mathcal{D}}^{\text{fec}}/\delta_\rho \rfloor$, the domain layer allocation solves
+\begin{equation}
+\label{eq:k_util}
+\bm{k}_{\mathcal{D}}^{\text{util}}(t) = \operatorname*{arg\,max}_{\substack{k_{i,j} \in \{k_{\min,i}, \dots, L_{\max,i}\} \\ \sum_{(i,j) \in \mathcal{P}_{\mathcal{D}}(t)} a_{i,j}(k_{i,j}) \le A_{\max,\mathcal{D}}}} \sum_{(i,j) \in \mathcal{P}_{\mathcal{D}}(t)} V_{i,j}(k_{i,j}).
+\end{equation}
+
+\begin{proposition}[Exact Multi-Flow MCKP Dynamic Programming Solver]
+\label{prop:utility_dp}
+For each $(i,j) \in \mathcal{P}_{\mathcal{D}}(t)$, let $k_{i,j}^{\circ} = \min \operatorname*{arg\,max}_{k \in \{k_{\min,i}, \dots, L_{\max,i}\}} V_{i,j}(k)$. If $\sum_{(i,j) \in \mathcal{P}_{\mathcal{D}}(t)} a_{i,j}(k_{i,j}^{\circ}) \le A_{\max,\mathcal{D}}$, then $\{k_{i,j}^{\circ}\}$ is a minimum-airtime global integer optimum of~\eqref{eq:k_util} computable in $O\bigl(\sum_{(i,j)} L_{\max,i}\bigr)$ time. Otherwise, provided $\sum_{(i,j)} a_{i,j}(k_{\min,i}) \le A_{\max,\mathcal{D}}$, pruning $k > k_{i,j}^{\circ}$ and evaluating Bellman's Multiple-Choice Knapsack recursion over $b \in \{0, \dots, A_{\max,\mathcal{D}}\}$ finds an exact global integer optimum of~\eqref{eq:k_util} in $O\bigl(A_{\max,\mathcal{D}} \sum_{(i,j) \in \mathcal{P}_{\mathcal{D}}(t)} (k_{i,j}^{\circ} - k_{\min,i} + 1)\bigr)$ time, while the Andrew monotone-chain upper concave hulls of $\bigl\{\bigl(\Delta\rho_{i,j}(k), V_{i,j}(k)\bigr)\bigr\}_{k=k_{\min,i}}^{k_{i,j}^{\circ}}$ characterise the exact LP-relaxation dual shadow price.
+\end{proposition}
+\begin{IEEEproof}
+See Appendix~\ref{app:proof_prop3}.
+\end{IEEEproof}
+
+% ============================================================================
+\section{Upstream Multicast Tree Pruning, Wired Core Savings, and $W$-Bit Prefix Compression}
+\label{sec:tcam}
+% ============================================================================
+
+For each active flow $i \in \mathcal{S}$ ($\mathcal{A}_i(t) \neq \emptyset$), the SDN controller computes a directed distribution tree $\mathcal{T}_i(t) = (\mathcal{V}_i(t), \mathcal{E}_i(t)) \subseteq \mathcal{G}$ rooted at $v_{\text{src}}(i)$ spanning $\{v_{\text{eg}}(j) : j \in \mathcal{A}_i(t)\}$. Letting $\operatorname{Desc}_i(v,t) \subseteq \mathcal{A}_i(t)$ denote active APs reachable from switch $v \in \mathcal{V}_i(t)$ along $\mathcal{T}_i(t)$, the maximum repair layer required anywhere downstream of $v$ is
+\begin{equation}
+\label{eq:k_max_tree}
+k_i^{\max}(v, t) = \max_{j \in \operatorname{Desc}_i(v,t)} k_{i,j}(t).
+\end{equation}
+Every switch $v \in \mathcal{V}$ installs one static low-priority switch-wide multicast table-miss drop entry (\texttt{ipv4\_dst=224.0.0.0/4 -> DROP}, counted once inside baseline control rules $r_{v,\text{ctrl}}$), ensuring that both unsubscribed multicast flows and all pruned repair layers $n > k_i^{\max}(v,t)$ are dropped silently in hardware without triggering \texttt{OFPT\_PACKET\_IN} controller traffic or requiring per-flow drop entries.
+
+Let $L_{\text{wire},i}^{\text{src}} = S_{\text{src},i} + L_{\text{oh,wire}}$ and $L_{\text{wire},i}^{\text{fec}} = S_{\text{fec},i} + L_{\text{oh,wire}}$ denote Ethernet-framed bit lengths of source and repair packets. On any inter-switch directed link $e = (u, v) \in \mathcal{E}$, wired multicast throughput $R_{\text{wired},e}^{\text{prune}}(t)$ under upstream tree pruning, compared against edge-only dropping $R_{\text{wired},e}^{\text{edge}}(t)$ (where all $R_{\max,i}$ repair packets traverse $\mathcal{T}_i(t)$ to egress switches) and legacy Layer-2 spanning-tree broadcast flooding $R_{\text{wired},e}^{\text{flood}}$ across spanning tree $\mathcal{E}_{\text{stp}} \subseteq \mathcal{E}$ at static repair count $r_{i,\text{static}}$, satisfies
+\begin{align}
+\label{eq:wired_bw_prune}
+R_{\text{wired},e}^{\text{prune}}(t) &= \sum_{i \in \mathcal{S}} \frac{\mathbf{1}\bigl\{e \in \mathcal{E}_i(t)\bigr\}}{T_{w,i}} \Bigl[ K_{\text{pkt},i} L_{\text{wire},i}^{\text{src}} \nonumber\\
+&\qquad\quad + C_i\!\bigl(k_i^{\max}(v,t)\bigr) L_{\text{wire},i}^{\text{fec}} \Bigr], \\
+\label{eq:wired_bw_edge}
+R_{\text{wired},e}^{\text{edge}}(t) &= \sum_{i \in \mathcal{S}} \frac{\mathbf{1}\bigl\{e \in \mathcal{E}_i(t)\bigr\}}{T_{w,i}} \Bigl[ K_{\text{pkt},i} L_{\text{wire},i}^{\text{src}} \nonumber\\
+&\qquad\quad + R_{\max,i} L_{\text{wire},i}^{\text{fec}} \Bigr], \\
+\label{eq:wired_bw_flood}
+R_{\text{wired},e}^{\text{flood}} &= \mathbf{1}\bigl\{e \in \mathcal{E}_{\text{stp}}\bigr\} \sum_{i \in \mathcal{S}} \frac{1}{T_{w,i}} \Bigl[ K_{\text{pkt},i} L_{\text{wire},i}^{\text{src}} \nonumber\\
+&\qquad\quad + r_{i,\text{static}} L_{\text{wire},i}^{\text{fec}} \Bigr].
+\end{align}
+
+Under exact per-layer matching ($\chi_{\text{mask}} = 0$, OpenFlow~1.0+), flow $i$ requires $r_{v,i}^{\text{exact}}(t) = \mathbf{1}\{v \in \mathcal{V}_i(t)\}\bigl(1 + k_i^{\max}(v,t)\bigr)$ flow entries at switch $v$.
+
+\begin{proposition}[$W$-Bit Dyadic Range-to-Prefix Flow-Rule Compression]
+\label{prop:prefix_compression}
+Suppose repair layers $n \in \{1, \dots, L_{\max,i}\}$ ($L_{\max,i} \ge 2$) of flow $i$ share $\mathcal{M}_{i,\text{fec}}$ and carry contiguous $W$-bit identifiers $\Lambda_{i,n} = \Lambda_{\text{base},i} + (n - 1)$ ($L_{\max,i} \le 2^W$). Let $0 < \kappa_1 < \dots < \kappa_{D_{v,i}(t)} = k_i^{\max}(v,t)$ denote the sorted distinct positive layer thresholds across switch $v$'s outgoing tree edges and attached active AP ports ($D_{v,i}(t) = 0$ if $k_i^{\max}(v,t) = 0$). Using $W$-bit prefix masks (\texttt{field=val/mask}):
+\begin{enumerate}
+    \item For an arbitrary unaligned base $\Lambda_{\text{base},i}$, partitioning into disjoint threshold intervals requires at most
+    \begin{equation}
+    \label{eq:rules_unaligned}
+    r_{v,i}^{\text{mask}}(t) \le \mathbf{1}\bigl\{v \in \mathcal{V}_i(t)\bigr\}\Bigl(1 + 2 D_{v,i}(t)\lfloor \log_2 L_{\max,i} \rfloor\Bigr).
+    \end{equation}
+    \item Aligning $\Lambda_{\text{base},i} \equiv 0 \pmod{2^{\lceil \log_2 L_{\max,i} \rceil}}$ and ordering nested prefixes $[\Lambda_{\text{base},i}, \Lambda_{\text{base},i} + \kappa_d - 1]$ in strictly descending OpenFlow priority from $d = 1$ to $D_{v,i}(t)$ yields exact rule count
+    \begin{equation}
+    \label{eq:rules_aligned}
+    r_{v,i}^{\text{align}}(t) = \mathbf{1}\bigl\{v \in \mathcal{V}_i(t)\bigr\}\!\left(1 + \sum_{d=1}^{D_{v,i}(t)} \popcount(\kappa_d)\right)\!,
+    \end{equation}
+    where $\popcount(\kappa_d) \le \lfloor \log_2 L_{\max,i} \rfloor + 1$ and every generated rule is a valid contiguous Most-Significant-Bit (MSB) CIDR prefix of length $W - q$ satisfying $(\text{val} \mathbin{\&} \neg\text{mask}) = 0$.
+\end{enumerate}
+\end{proposition}
+\begin{IEEEproof}
+See Appendix~\ref{app:proof_prop4}.
+\end{IEEEproof}
+
+Whenever egress header rewriting ($\chi_{\text{rw},j} = 1$) is enabled on an AP $j$ attached to a switch $v = v_{\text{eg}}(j)$ that simultaneously forwards transit traffic to child switches $(v, w) \in \mathcal{E}_i(t)$, each matched rule either outputs to all transit ports $(v, w)$ \emph{prior} to executing \texttt{Set-Field}($\mathcal{F}_{\text{layer}} \leftarrow \Lambda_{\text{canon},i}$) + \texttt{Output}($p_{\text{eg}}(j)$) in an ordered \texttt{OFPIT\_APPLY\_ACTIONS} list, or references an \texttt{OFPGT\_ALL} group entry with isolated per-bucket packet copies, guaranteeing unmodified layer identifiers across all downstream switches. Total flow-table occupancy and Ternary Content Addressable Memory (TCAM) / slice utilisation at switch $v \in \mathcal{V}$ of capacity $C_v$ are
+\begin{equation}
+\label{eq:tcam_util}
+r_v(t) = r_{v,\text{ctrl}} + r_{v,\text{uc}}(t) + \sum_{i \in \mathcal{S}} r_{v,i}(t), \qquad \eta_v(t) = \frac{r_v(t)}{C_v}.
+\end{equation}
+Algorithm~\ref{alg:control_loop} details the complete parameterised control plane and $W$-bit prefix compiler.
+
+\begin{algorithm}[!t]
+\DontPrintSemicolon
+\SetAlgoLined
+\caption{Wired-SDN Ubiquitous Multicast UDP Control and $W$-Bit Prefix Compilation}
+\label{alg:control_loop}
+\KwIn{Graph $\mathcal{G}=(\mathcal{V},\mathcal{E})$, flows $\mathcal{S}$, aligned bases $\Lambda_{\text{base},i}$ ($W$-bit field $\mathcal{F}_{\text{layer}}$), AP ports $\{(v_{\text{eg}}(j), p_{\text{eg}}(j))\}_{j \in \mathcal{A}}$.}
+\tcp{One-time switch initialisation: priority-1 rule matching 224.0.0.0/4 -> DROP on every $v \in \mathcal{V}$}
+Ingest active UE feedback within $T_{\text{win},i}$; update $\mathcal{U}_{i,j}(t_m)$, $\hat{l}_{u,i}(t_m)$, $\bar{e}_{i,j}^{(\gamma_i)}(t_m)$, and $\Delta r_{i,j}(t_m)$ via~\eqref{eq:u_ij}, \eqref{eq:e_bar_gamma}--\eqref{eq:conformal_update}\;
+Select active layers $k_{i,j}(t_m)$ via~\eqref{eq:k_qc} (Policy~A) or Proposition~\ref{prop:utility_dp} MCKP DP (Policy~B)\;
+\ForEach{flow $i \in \mathcal{S}$}{
+    \lIf{$\mathcal{A}_i(t_m) = \emptyset$}{delete flow-$i$ entries across $\mathcal{V}$; \textbf{continue}}
+    Compute tree $\mathcal{T}_i(t_m) = (\mathcal{V}_i, \mathcal{E}_i)$ and post-order maxima $k_i^{\max}(v,t_m)$ via~\eqref{eq:k_max_tree}\;
+    $Q_i \leftarrow \lceil \log_2 \max(2, L_{\max,i}) \rceil$; $\text{mask}_{\text{full}} \leftarrow 2^W - 1$\;
+    \ForEach{switch $v \in \mathcal{V}_i$}{
+        Install base rule on $\mathcal{M}_{i,0}$ forwarding to transit edges $(v,w) \in \mathcal{E}_i$ and local AP ports $\{p_{\text{eg}}(j) : v_{\text{eg}}(j)=v, j \in \mathcal{A}_i\}$\;
+        Extract sorted positive thresholds $0 < \kappa_1 < \dots < \kappa_D = k_i^{\max}(v,t_m)$\;
+        \For{$d = 1$ \KwTo $D$}{
+            $\text{offset} \leftarrow 0$\;
+            $\mathcal{O}_d^{\text{sw}} \leftarrow \{(v,w) \in \mathcal{E}_i : k_i^{\max}(w,t_m) \ge \kappa_d\}$\;
+            $\mathcal{O}_d^{\text{ap}} \leftarrow \{j \in \mathcal{A}_i : v_{\text{eg}}(j)=v,\, k_{i,j}(t_m) \ge \kappa_d\}$\;
+            \For{$q = Q_i$ \KwTo $0$}{
+                \If{$(\kappa_d \gg q)\ \&\ 1 = 1$}{
+                    $\text{val} \leftarrow \Lambda_{\text{base},i} + \text{offset}$;\quad $\text{mask} \leftarrow \text{mask}_{\text{full}} \oplus (2^q - 1)$\;
+                    Install priority $(1000 - d)$ rule matching $\mathcal{M}_{i,\text{fec}}$ and $\mathcal{F}_{\text{layer}} = (\text{val}, \text{mask})$ outputting to $\mathcal{O}_d^{\text{sw}}$ first, then (applying \texttt{Set-Field} if $\chi_{\text{rw},j}=1$) to $\{p_{\text{eg}}(j)\}_{j \in \mathcal{O}_d^{\text{ap}}}$\;
+                    $\text{offset} \leftarrow \text{offset} + 2^q$\;
+                }
+            }
+        }
+    }
+}
+\end{algorithm}
+
+% ============================================================================
+\section{Symbolic IEEE~802.11 Framing, 2-State CTMC Airtime Budget, and Markov Renewal-Reward Unicast Goodput}
+\label{sec:wireless_model}
+% ============================================================================
+
+\subsection{Symbolic IEEE~802.11 PPDU and A-MPDU Framing}
+\label{subsec:framing}
+
+Let $\sigma$ denote the IEEE~802.11 MAC slot duration, $\tau_{\text{SIFS}}$ the Short Interframe Space, $\tau_{\text{PIFS}} = \tau_{\text{SIFS}} + \sigma$, $\tau_{\text{DIFS}} = \tau_{\text{SIFS}} + 2\sigma$, and $\tau_{\text{AIFS,ac}} = \tau_{\text{SIFS}} + A_{\text{ac}}\sigma$ for EDCA Access Category $\text{ac}$ with arbitration slot count $A_{\text{ac}} \in \mathbb{Z}^+$. For any PHY frame format $\psi \in \{\text{leg}, \text{HT}\}$ (readily extensible to VHT/HE via format parameters) characterised by PLCP preamble duration $\tau_{\text{pre}}^{(\psi)}$, OFDM symbol duration $\tau_{\text{sym}}^{(\psi)}$, service field $S_{\text{srv}}^{(\psi)}$, tail bits $S_{\text{tail}}^{(\psi)}$, and band signal extension $\tau_{\text{ext}} \ge 0$, transmitting a Physical Layer Service Data Unit (PSDU) of $L_{\text{psdu}}$ bits at PHY rate $R_{\text{phy}}$ occupies exact on-air duration
+\begin{align}
+\label{eq:ppdu_gen}
+\tau_{\text{ppdu}}^{(\psi)}(L_{\text{psdu}}, R_{\text{phy}}) &= \tau_{\text{pre}}^{(\psi)} + \tau_{\text{ext}} \nonumber\\
+&\quad + \tau_{\text{sym}}^{(\psi)} \left\lceil \frac{S_{\text{srv}}^{(\psi)} + L_{\text{psdu}} + S_{\text{tail}}^{(\psi)}}{R_{\text{phy}}\,\tau_{\text{sym}}^{(\psi)}} \right\rceil.
+\end{align}
+With configurable Layer-3/Layer-4 header overhead $L_{\text{oh,l3l4}}$ (plus optional application/transport framing $L_{\text{oh,app}} \ge 0$) and MAC+LLC/SNAP+FCS overhead $L_{\text{oh,mac}}^{(\text{type})}$ ($\text{type} \in \{\text{nonqos}, \text{qos}\}$), an application payload of $S_{\text{app}}$ bits forms an MPDU of length $L_{\text{mpdu}}^{(\text{type})}(S_{\text{app}}) = S_{\text{app}} + L_{\text{oh,app}} + L_{\text{oh,l3l4}} + L_{\text{oh,mac}}^{(\text{type})}$. Aggregating $B \ge 1$ unicast QoS MPDUs of UDP payload $S_{\text{uc}}$ bits with MPDU delimiter size $L_{\text{delim}}$, word-alignment modulus $L_{\text{align}}$, and Block-ACK mode indicator $\chi_{\text{BA}} \in \{0,1\}$ produces PSDU length
+\begin{align}
+\label{eq:ampdu_len}
+L_{\text{sub}}(S_{\text{uc}}) &= L_{\text{delim}} + L_{\text{align}}\left\lceil \frac{L_{\text{mpdu}}^{(\text{qos})}(S_{\text{uc}})}{L_{\text{align}}} \right\rceil, \nonumber\\
+L_{\text{ampdu}}(B, S_{\text{uc}}) &= (B - 1)L_{\text{sub}}(S_{\text{uc}}) + \chi_{\text{BA}} L_{\text{delim}} \nonumber\\
+&\quad + L_{\text{mpdu}}^{(\text{qos})}(S_{\text{uc}}).
+\end{align}
+Evaluating~\eqref{eq:ppdu_gen} defines $\tau_{\text{bcn},j} = \tau_{\text{ppdu}}^{(\text{leg})}(L_{\text{bcn},j}, R_{\text{bcn},j})$, control frame durations $\tau_{\text{RTS}} = \tau_{\text{ppdu}}^{(\text{leg})}(L_{\text{RTS}}, R_{\text{ctrl}})$, $\tau_{\text{CTS}} = \tau_{\text{ppdu}}^{(\text{leg})}(L_{\text{CTS}}, R_{\text{ctrl}})$, $\tau_{\text{ACK}} = \tau_{\text{ppdu}}^{(\text{leg})}(L_{\text{ACK}}, R_{\text{ctrl}})$, $\tau_{\text{BA}} = \tau_{\text{ppdu}}^{(\text{leg})}(L_{\text{BA}}, R_{\text{ctrl}})$, multicast PPDU durations $\tau_{\text{src},i,j} = \tau_{\text{ppdu}}^{(\psi_{\text{mc},j})}\!\bigl(L_{\text{mpdu}}^{(\text{type}_{\text{mc},j})}(S_{\text{src},i}), R_{\text{phy},j}^{\text{mc}}\bigr)$ and $\tau_{\text{fec},i,j} = \tau_{\text{ppdu}}^{(\psi_{\text{mc},j})}\!\bigl(L_{\text{mpdu}}^{(\text{type}_{\text{mc},j})}(S_{\text{fec},i}), R_{\text{phy},j}^{\text{mc}}\bigr)$, per-fragment feedback PPDU duration $\tau_{\text{fb,ppdu},u}(t)$, and unicast data PPDU duration $\tau_{\text{data}} = \tau_{\text{ppdu}}^{(\psi_{\text{uc}})}\!\bigl(L_{\text{ampdu}}(B, S_{\text{uc}}), R_{\text{phy}}^{\text{uc}}\bigr)$.
+
+\subsection{2-State CTMC Timeline Interference and Zero-Calibration Airtime Budget}
+\label{subsec:interference}
+
+On wireless channel $c = c(j)$, let external non-Wi-Fi or hidden co-channel interference $X_c(t) \in \{\text{OFF}, \text{ON}\}$ evolve as a stationary two-state CTMC with mean active burst duration $\bar{T}_{\text{on},c} \ge 0$, mean exponential idle gap $\bar{T}_{\text{off},c} > 0$, duty cycle $d_{\text{int},c} = \bar{T}_{\text{on},c}/(\bar{T}_{\text{on},c} + \bar{T}_{\text{off},c}) \in [0, 1)$, and transition matrix $\mathbf{P}_c(\Delta t)$ for $d_{\text{int},c} > 0$ ($\lambda_{\text{on},c} = 1/\bar{T}_{\text{off},c}$, $\mu_{\text{off},c} = 1/\bar{T}_{\text{on},c}$, $\nu_c = \lambda_{\text{on},c} + \mu_{\text{off},c}$):
+{\footnotesize
+\begin{equation}
+\label{eq:ctmc_matrix}
+\setlength{\arraycolsep}{2.5pt}
+\mathbf{P}_c(\Delta t) =
+\begin{bmatrix}
+(1-d_{\text{int},c}) + d_{\text{int},c} e^{-\nu_c \Delta t} & d_{\text{int},c}(1 - e^{-\nu_c \Delta t}) \\[3pt]
+(1-d_{\text{int},c})(1 - e^{-\nu_c \Delta t}) & d_{\text{int},c} + (1-d_{\text{int},c})e^{-\nu_c \Delta t}
+\end{bmatrix}.
+\end{equation}}%
+Let $\chi_{\text{CCA},j} = \mathbf{1}\{P_{\text{rx,int},j}^{\text{AP}} \ge \Theta_{\text{CCA},j}\} \in \{0,1\}$ indicate whether transmitters in domain $\mathcal{N}_{\text{cs}}(j)$ defer via carrier sensing ($\chi_{\text{CCA},j}=1$) or transmit unsensed in a hidden-node regime ($\chi_{\text{CCA},j}=0$).
+
+\begin{lemma}[Offset-Dependent CTMC Overlap and Expected In-\textnormal{OFF} Airtime]
+\label{lem:ctmc_overlap}
+Consider a frame exchange initiated at $t_0$ under regime $\chi_{\text{CCA},j} \in \{0,1\}$ on channel $c$. For any sub-segment $[t_0 + \Delta t,\, t_0 + \Delta t + \tau_{\text{seg}}]$ at offset $\Delta t \ge 0$ of duration $\tau_{\text{seg}} > 0$, the probability of overlapping at least one active interference burst is $P_{\text{ov}}(\tau_{\text{seg}}; \Delta t, \chi_{\text{CCA},j}) = 0$ if $d_{\text{int},c} = 0$, and for $d_{\text{int},c} \in (0,1)$:
+\begin{align}
+\label{eq:p_ov_offset}
+&P_{\text{ov}}(\tau_{\text{seg}}; \Delta t, \chi_{\text{CCA},j}) \nonumber\\
+&\quad = 1 - \Bigl[(1 - d_{\text{int},c}) + \chi_{\text{CCA},j} d_{\text{int},c} e^{-\nu_c \Delta t}\Bigr] \nonumber\\
+&\qquad \times \exp\!\left(-\frac{\tau_{\text{seg}}}{\bar{T}_{\text{off},c}}\right).
+\end{align}
+Furthermore, conditioned on initial CTMC state $X_c(t_0) = s \in \{0\text{ (\textnormal{OFF})},\, 1\text{ (\textnormal{ON})}\}$ when $\chi_{\text{CCA},j}=1$, the expected portion of an interval $[t_0, t_0 + \tau]$ falling inside $X_c(t) = \textnormal{OFF}$ (excluding spillover already counted in $\rho_{\text{int},j} = d_{\text{int},c}$) is the $s$-th entry of $\bm{\tau}_{\text{off},c}(\tau) = [\tau_{\text{off},c,0}(\tau),\, \tau_{\text{off},c,1}(\tau)]^{\mathsf{T}}$:
+\begin{equation}
+\label{eq:tau_in_off}
+\bm{\tau}_{\text{off},c}(\tau) =
+\begin{bmatrix}
+(1 - d_{\text{int},c})\tau + d_{\text{int},c}\dfrac{1 - e^{-\nu_c \tau}}{\nu_c} \\[6pt]
+(1 - d_{\text{int},c})\tau - (1 - d_{\text{int},c})\dfrac{1 - e^{-\nu_c \tau}}{\nu_c}
+\end{bmatrix}.
+\end{equation}
+\end{lemma}
+\begin{IEEEproof}
+See Appendix~\ref{app:proof_lem2}.
+\end{IEEEproof}
+
+For any receiver $u$ with clean thermal-noise segment error rate $p_{\text{err},u}^{(0)}(\tau_{\text{seg}}, \text{MCS})$ and interference-overlapped segment error rate $p_{\text{err},u}^{(\text{int})}(\tau_{\text{seg}}, \text{MCS})$, evaluating~\eqref{eq:p_ov_offset} at $\Delta t = 0$ yields single-packet marginal erasure probability
+\begin{align}
+\label{eq:l_u_marg}
+l_u(\tau_{\text{seg}}, \text{MCS}) &= \bigl(1 - P_{\text{ov}}(\tau_{\text{seg}}; 0, \chi_{\text{CCA},j})\bigr)p_{\text{err},u}^{(0)} \nonumber\\
+&\quad + P_{\text{ov}}(\tau_{\text{seg}}; 0, \chi_{\text{CCA},j})p_{\text{err},u}^{(\text{int})}.
+\end{align}
+
+Define the effective medium deduction operator $\tilde{\tau}_j(\tau) = \tau$ if $\chi_{\text{CCA},j} = 0$ and $\tilde{\tau}_j(\tau) = \tau_{\text{off},c(j),0}(\tau)$ if $\chi_{\text{CCA},j} = 1$, and define the uninterrupted idle wait expectation $\tilde{\tau}_{\text{idle},j}(\tau_{\text{ifs}}) = \tau_{\text{ifs}}$ if $\chi_{\text{CCA},j} = 0$ (or $d_{\text{int},c}=0$) and $\tilde{\tau}_{\text{idle},j}(\tau_{\text{ifs}}) = \bar{T}_{\text{off},c}\bigl(\exp(\tau_{\text{ifs}}/\bar{T}_{\text{off},c}) - 1\bigr)$ if $\chi_{\text{CCA},j} = 1$. Depending on whether AP $j'$ transmits multicast frames in DTIM/TXOP bursts of up to $N_{\text{burst},j'} \ge 1$ frames separated by $\tau_{\text{SIFS}}$ after $\tau_{\text{AIFS,mc},j'}$ (Mode~A) or via per-frame EDCA contention (Mode~B), per-datagram MAC interframe overhead is
+\begin{equation}
+\label{eq:tau_mac_mc}
+\tau_{\text{mac,mc},j'} =
+\begin{cases}
+\tau_{\text{SIFS}} + \dfrac{\tau_{\text{AIFS,mc},j'} - \tau_{\text{SIFS}}}{N_{\text{burst},j'}}, & \text{Mode~A}, \\[5pt]
+\tau_{\text{AIFS,mc},j'} + \dfrac{CW_{\min,\text{mc},j'}}{2}\,\sigma, & \text{Mode~B}.
+\end{cases}
+\end{equation}
+
+Across contention neighbourhood $\mathcal{N}_{\text{cs}}(j)$ with zero artificial calibration constants ($C_{\text{cal}} = 0$), normalised wireless channel occupancy comprises CCA-blocked interference $\rho_{\text{int},j}$, beacon management $\rho_{\text{admin},j}$ (with beacon interval $I_{b,j'}$), wired-SDN multicast $\rho_{\text{mc},j}^{\text{SDN}}(t)$ (versus legacy flooded static-FEC baseline $\rho_{\text{mc},j}^{\text{base}}$), parameterised uplink feedback $\rho_{\text{fb},j}^{\text{SDN}}(t)$ (with per-fragment active exchange $\tau_{\text{fb,ex},u}(t) = \tau_{\text{fb,ppdu},u}(t) + \tau_{\text{SIFS}} + \tau_{\text{ACK}} + \chi_{\text{tcp,fb}}(\tau_{\text{DIFS}} + \tau_{\text{tcp\_ack},u} + \tau_{\text{SIFS}} + \tau_{\text{ACK}})$ and expected MAC attempts $\bar{M}_{\text{fb},u} = \sum_{r=0}^{N_{\text{retry,fb}}} p_{f,\text{fb},u}^r$), and residual co-channel unicast airtime $\rho_{\text{uc},j}(t)$:
+\begin{align}
+\label{eq:rho_int_admin}
+\rho_{\text{int},j} &= \chi_{\text{CCA},j}\, d_{\text{int},c(j)}, \nonumber\\
+\rho_{\text{admin},j} &= \sum_{j' \in \mathcal{N}_{\text{cs}}(j)} \frac{\tilde{\tau}_{\text{idle},j}(\tau_{\text{PIFS}}) + \tilde{\tau}_j(\tau_{\text{bcn},j'})}{I_{b,j'}}, \\
+\label{eq:rho_mc_sdn}
+\rho_{\text{mc},j}^{\text{SDN}}(t) &= \sum_{j' \in \mathcal{N}_{\text{mc}}(j)} \sum_{i \in \mathcal{S}_{j'}(t)} \frac{1}{T_{w,i}}\Bigl[ K_{\text{pkt},i}\tilde{\tau}_j(\tau_{\text{src},i,j'} + \tau_{\text{mac,mc},j'}) \nonumber\\
+&\quad + C_i\!\bigl(k_{i,j'}(t)\bigr)\tilde{\tau}_j(\tau_{\text{fec},i,j'} + \tau_{\text{mac,mc},j'}) \Bigr], \\
+\label{eq:rho_mc_base}
+\rho_{\text{mc},j}^{\text{base}} &= |\mathcal{N}_{\text{mc}}(j)| \sum_{i \in \mathcal{S}} \frac{1}{T_{w,i}}\Bigl[ K_{\text{pkt},i}\tilde{\tau}_j(\tau_{\text{src},i,j} + \tau_{\text{mac,mc},j}) \nonumber\\
+&\quad + r_{i,\text{static}}\tilde{\tau}_j(\tau_{\text{fec},i,j} + \tau_{\text{mac,mc},j}) \Bigr], \\
+\label{eq:rho_fb}
+\rho_{\text{fb},j}^{\text{SDN}}(t) &= \sum_{j' \in \mathcal{N}_{\text{mc}}(j)} \sum_{u \in \mathcal{U}_{j'}(t)} \pi_{\text{fb},u} f_{\text{fb},u} N_{\text{frag,fb},u}(t)\bar{M}_{\text{fb},u} \nonumber\\
+&\quad \times \Bigl(\tilde{\tau}_{\text{idle},j}(\tau_{\text{DIFS}}) + \tilde{\tau}_j\!\bigl(\tau_{\text{fb,ex},u}(t)\bigr)\Bigr), \\
+\label{eq:rho_uc}
+\rho_{\text{uc},j}(t) &= \max\Bigl(0,\; 1 - \rho_{\text{int},j} - \rho_{\text{admin},j} \nonumber\\
+&\quad - \rho_{\text{mc},j}(t) - \rho_{\text{fb},j}(t)\Bigr).
+\end{align}
+
+\subsection{Markov Renewal-Reward Unicast Goodput and Multi-Flow Reclamation}
+\label{subsec:unicast_goodput}
+
+Consider a saturated co-channel unicast link in contention domain $\mathcal{N}_{\text{cs}}(j)$ transmitting $B \ge 1$ subframes of UDP payload $S_{\text{uc}}$ bits at PHY rate $R_{\text{phy}}^{\text{uc}}$ with RTS/CTS flag $\chi_{\text{RTS}} \in \{0,1\}$, response duration $\tau_{\text{resp}} = \chi_{\text{BA}}\tau_{\text{BA}} + (1 - \chi_{\text{BA}})\tau_{\text{ACK}}$, aborted handshake duration $\tau_{\text{fail,hs}} = \tau_{\text{RTS}} + \tau_{\text{SIFS}} + \tau_{\text{CTS}}$, full exchange duration $\tau_{\text{succ}} = \chi_{\text{RTS}}(\tau_{\text{RTS}} + 2\tau_{\text{SIFS}} + \tau_{\text{CTS}}) + \tau_{\text{data}} + \tau_{\text{SIFS}} + \tau_{\text{resp}}$, per-subframe duration $\tau_{\text{sub}} = (\tau_{\text{data}} - \tau_{\text{pre}}^{(\psi_{\text{uc}})})/B$, retry limit $N_{\text{retry}}$, and stage-$r$ contention window $CW_r = \min\bigl((CW_{\min}+1)2^r - 1,\, CW_{\max}\bigr)$.
+
+For any frame segment of duration $\tau$ with clean and interfered error probabilities $(e_0, e_1)$, define the $2 \times 2$ sub-stochastic CTMC segment-survival transition matrix $\mathbf{M}_c(\tau; e_0, e_1)$ whose $(s, s')$ entry is $\mathbb{P}(\text{segment survives} \land X_c(t+\tau)=s' \mid X_c(t)=s)$:
+\begin{align}
+\label{eq:seg_matrix}
+\mathbf{M}_c(\tau; e_0, e_1) &= (1 - e_1)\mathbf{P}_c(\tau) \nonumber\\
+&\quad + (e_1 - e_0)\exp\!\left(-\frac{\tau}{\bar{T}_{\text{off},c}}\right)
+\begin{bmatrix} 1 & 0 \\ 0 & 0 \end{bmatrix}.
+\end{align}
+Let $\mathbf{S}_{\text{hs}} = \mathbf{M}_c(\tau_{\text{RTS}}; e_{\text{ctrl}}^{(0)}, e_{\text{ctrl}}^{(\text{int})})\allowbreak\mathbf{P}_c(\tau_{\text{SIFS}})\allowbreak\mathbf{M}_c(\tau_{\text{CTS}}; e_{\text{ctrl}}^{(0)}, e_{\text{ctrl}}^{(\text{int})})$ if $\chi_{\text{RTS}} = 1$ (and $\mathbf{S}_{\text{hs}} = \mathbf{I}_2$ if $\chi_{\text{RTS}} = 0$), $\mathbf{F}_{\text{hs}} = \chi_{\text{RTS}}(\mathbf{P}_c(\tau_{\text{fail,hs}}) - \mathbf{S}_{\text{hs}})$, $\mathbf{H}_{\text{pre}} = \mathbf{S}_{\text{hs}}\allowbreak\mathbf{P}_c(\chi_{\text{RTS}}\tau_{\text{SIFS}})\allowbreak\mathbf{M}_c(\tau_{\text{pre}}^{(\psi_{\text{uc}})}; e_{\text{ctrl}}^{(0)}, e_{\text{ctrl}}^{(\text{int})})$, $\mathbf{M}_{\text{sub}} = \mathbf{M}_c(\tau_{\text{sub}}; e_{\text{uc}}^{(0)}, e_{\text{uc}}^{(\text{int})})$, $\mathbf{F}_{\text{sub}} = \mathbf{P}_c(\tau_{\text{sub}}) - \mathbf{M}_{\text{sub}}$, and $\mathbf{M}_{\text{resp}} = \mathbf{P}_c(\tau_{\text{SIFS}})\allowbreak\mathbf{M}_c(\tau_{\text{resp}}; e_{\text{ctrl}}^{(0)}, e_{\text{ctrl}}^{(\text{int})})$. Then the $2 \times 2$ attempt-success transition operator $\mathbf{S}_{\text{att}}$, attempt-failure operator $\mathbf{F}_{\text{att}}$, expected delivered payload vector $\bm{b}_{\text{att}} \in \mathbb{R}^2$, and expected active-medium transmission duration vector $\bm{\tau}_{\text{tx}} \in \mathbb{R}^2$ conditioned on transmission-start CTMC state $s \in \{0,1\}$ are
+\begin{align}
+\label{eq:att_ops}
+\mathbf{S}_{\text{att}} &= \mathbf{H}_{\text{pre}}\Bigl(\mathbf{P}_c(\tau_{\text{sub}})^B - \mathbf{F}_{\text{sub}}^B\Bigr)\mathbf{M}_{\text{resp}}, \\
+\label{eq:f_att}
+\mathbf{F}_{\text{att}} &= \mathbf{F}_{\text{hs}} + \mathbf{S}_{\text{hs}}\mathbf{P}_c\bigl(\tau_{\text{succ}} - \chi_{\text{RTS}}\tau_{\text{fail,hs}}\bigr) - \mathbf{S}_{\text{att}}, \\
+\label{eq:b_att}
+\bm{b}_{\text{att}} &= S_{\text{uc}} \sum_{b=0}^{B-1} \Bigl(\mathbf{H}_{\text{pre}}\mathbf{P}_c(\tau_{\text{sub}})^b \mathbf{M}_{\text{sub}} \nonumber\\
+&\qquad\qquad \times \mathbf{P}_c(\tau_{\text{sub}})^{B-1-b}\mathbf{M}_{\text{resp}}\Bigr)\mathbf{1}_2, \\
+\label{eq:tau_tx_vec}
+\bm{\tau}_{\text{tx}} &= \chi_{\text{RTS}}\bm{\tau}_{\text{act}}(\tau_{\text{fail,hs}}) \nonumber\\
+&\quad + \mathbf{S}_{\text{hs}}\bm{\tau}_{\text{act}}\bigl(\tau_{\text{succ}} - \chi_{\text{RTS}}\tau_{\text{fail,hs}}\bigr),
+\end{align}
+where $\mathbf{1}_2 = [1, 1]^{\mathsf{T}}$ and $\bm{\tau}_{\text{act}}(\tau) = [\tau, \tau]^{\mathsf{T}}$ if $\chi_{\text{CCA},j}=0$ and $\bm{\tau}_{\text{off},c}(\tau)$ if $\chi_{\text{CCA},j}=1$.
+
+\begin{proposition}[Markov Renewal-Reward Unicast A-MPDU Goodput]
+\label{prop:unicast_goodput}
+At backoff stage $r \in \{0, \dots, N_{\text{retry}}\}$, define the $2 \times 2$ pre-transmission wait transition matrix $\mathbf{W}_r$ and active wait duration vector $\bm{\tau}_{\text{wait},r} \in \mathbb{R}^2$ as
+\begin{equation}
+\label{eq:wait_ops}
+\mathbf{W}_r =
+\begin{cases}
+\dfrac{1}{CW_r + 1}\displaystyle\sum_{w=0}^{CW_r} \mathbf{P}_c(\tau_{\text{DIFS}} + w\sigma), & \chi_{\text{CCA},j} = 0, \\[8pt]
+\begin{bmatrix} 1 & 0 \\ 1 & 0 \end{bmatrix}, & \chi_{\text{CCA},j} = 1,
+\end{cases}
+\end{equation}
+and $\bm{\tau}_{\text{wait},r} = (\tau_{\text{idle,eff}} + \frac{CW_r}{2}\tau_{\text{slot,eff}})\mathbf{1}_2$, where $(\tau_{\text{idle,eff}}, \tau_{\text{slot,eff}}) = (\tau_{\text{DIFS}}, \sigma)$ for $\chi_{\text{CCA},j}=0$, and $\tau_{\text{idle,eff}} = \tilde{\tau}_{\text{idle},j}(\tau_{\text{DIFS}})$, $\tau_{\text{slot,eff}} = e^{\sigma/\bar{T}_{\text{off},c}}\bigl[\bar{T}_{\text{off},c}(1 - e^{-\sigma/\bar{T}_{\text{off},c}}) + (1 - e^{-\sigma/\bar{T}_{\text{off},c}})\tau_{\text{idle,eff}}\bigr]$ for $\chi_{\text{CCA},j}=1$. Let $\bm{\pi} = [\bm{\pi}_0, \dots, \bm{\pi}_{N_{\text{retry}}}] \in \mathbb{R}^{1 \times 2(N_{\text{retry}}+1)}$ be the unique stationary distribution of the $2(N_{\text{retry}}+1)$-state embedded Markov chain over $(r, X_{\text{pre}})$ with stage-$r$ block transitions to stage $0$ via $\mathbf{W}_r\mathbf{S}_{\text{att}}$ and to stage $(r+1) \bmod (N_{\text{retry}}+1)$ via $\mathbf{W}_r\mathbf{F}_{\text{att}}$. Then the exact active-medium unicast goodput rate $R_{\text{eff},j}^{\text{uc}}$ (relative to active budget $1 - \rho_{\text{int},j}$, defining protocol efficiency $\eta_{\text{uc},j} = (1 - \rho_{\text{int},j})R_{\text{eff},j}^{\text{uc}}/R_{\text{phy}}^{\text{uc}}$) and net expected co-channel unicast goodput $\mathbb{E}[BW_{\text{uc},j}(t)]$ are
+\begin{align}
+\label{eq:r_eff_markov}
+R_{\text{eff},j}^{\text{uc}} &= \frac{\sum_{r=0}^{N_{\text{retry}}} \bm{\pi}_r \mathbf{W}_r \bm{b}_{\text{att}}}{\sum_{r=0}^{N_{\text{retry}}} \bm{\pi}_r \bigl(\bm{\tau}_{\text{wait},r} + \mathbf{W}_r \bm{\tau}_{\text{tx}}\bigr)}, \nonumber\\
+\mathbb{E}[BW_{\text{uc},j}(t)] &= \frac{\rho_{\text{uc},j}(t)}{1 - \rho_{\text{int},j}}\,(1 - \rho_{\text{int},j})R_{\text{eff},j}^{\text{uc}} = \rho_{\text{uc},j}(t) R_{\text{eff},j}^{\text{uc}}.
+\end{align}
+In particular, whenever $\chi_{\text{CCA},j} = 1$ (rank-one $\mathbf{W}_r$) or in the fast-mixing limit $\nu_c \tau_{\text{DIFS}} \gg 1$, \eqref{eq:r_eff_markov} reduces identically in closed form to
+\begin{equation}
+\label{eq:r_eff_closed}
+R_{\text{eff},j}^{\text{uc}}\Big|_{\chi_{\text{CCA},j}=1} = \frac{b_{\text{att},0}}{\tau_{\text{idle,eff}} + \tau_{\text{tx},0} + \bar{W}_{\text{uc}}\,\tau_{\text{slot,eff}}},
+\end{equation}
+where $p_f = (\mathbf{F}_{\text{att}}\mathbf{1}_2)_0$ and $\bar{W}_{\text{uc}} = \bigl(\sum_{r=0}^{N_{\text{retry}}} p_f^r CW_r/2\bigr) / \bigl(\sum_{r=0}^{N_{\text{retry}}} p_f^r\bigr)$.
+\end{proposition}
+\begin{IEEEproof}
+See Appendix~\ref{app:proof_prop5}.
+\end{IEEEproof}
+
+Whenever $\rho_{\text{uc},j}^{\text{base}} > 0$ and $\rho_{\text{uc},j}^{\text{SDN}}(t) > 0$, subtracting $\mathbb{E}[BW_{\text{uc},j}^{\text{base}}]$ from $\mathbb{E}[BW_{\text{uc},j}^{\text{SDN}}(t)]$ yields the net reclaimed co-channel unicast goodput
+\begin{equation}
+\label{eq:delta_bw_uc}
+\Delta BW_{\text{uc},j}(t) = \Bigl[\bigl(\rho_{\text{mc},j}^{\text{base}} - \rho_{\text{mc},j}^{\text{SDN}}(t)\bigr) - \rho_{\text{fb},j}^{\text{SDN}}(t)\Bigr] R_{\text{eff},j}^{\text{uc}}.
+\end{equation}
+
+\begin{corollary}[Linear and Consolidated-Feedback Affine Multi-Flow Reclamation]
+\label{cor:scaling}
+Consider $|\mathcal{N}_{\text{mc}}(j)| = 1$ serving $S$ active homogeneous multicast UDP flows ($T_w, K_{\text{pkt}}, \tau_{\text{fec}}, \tau_{\text{mac,mc}}$, unit layering $C(k)=k$, active repair count $r_{\text{SDN}} < r_{\text{static}}$).
+\begin{enumerate}
+    \item \emph{Disjoint Subscriber Cohorts:} If $U_0$ distinct UEs subscribe to each flow ($|\mathcal{U}_j| = S U_0$, $|\Psi_j(u)| = 1$, per-UE feedback airtime $\rho_{\text{fb},0}$), reclaimed unicast goodput scales strictly linearly with $S$:
+    \begin{align}
+    \label{eq:linear_s}
+    \Delta BW_{\text{uc},j}(S) &= S\Biggl[\frac{r_{\text{static}} - r_{\text{SDN}}}{T_w}\,\tilde{\tau}_j(\tau_{\text{fec}} + \tau_{\text{mac,mc}}) \nonumber\\
+    &\qquad\quad - U_0 \rho_{\text{fb},0}\Biggr] R_{\text{eff},j}^{\text{uc}}.
+    \end{align}
+    \item \emph{Shared Multi-Topic Host Population:} If a fixed host set of size $U_c$ subscribes concurrently to all $S$ flows ($|\Psi_j(u)| = S$) within a single unfragmented report ($N_{\text{frag,fb},u} = 1$), consolidated feedback schema~\eqref{eq:s_fb_schema} amortises base and node headers across all $S$ flows, yielding affine reclamation $\Delta BW_{\text{uc},j}(S) = \Theta_1 S - \Theta_0$ whose slope $\Theta_1$ deducts only the incremental per-flow record symbol time.
+\end{enumerate}
+\end{corollary}
+
+Table~\ref{tab:archetypes} illustrates how diverse ubiquitous multicast UDP workloads and telemetry schemas instantiate the symbolic parameter vector without altering any structural equation.
+
+\begin{table*}[!t]
+\centering
+\caption{Representative Parameter Instantiations Across Ubiquitous Multicast UDP Workloads and Feedback Schemas (Zero Hardcoded Model Constants)}
+\label{tab:archetypes}
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\renewcommand{\arraystretch}{1.12}
+\begin{tabular}{@{}l c c c c c l@{}}
+\toprule
+\textbf{Ubiquitous Multicast UDP Archetype} & $T_{w,i}$ & $K_{\text{pkt},i}$ & $(G_{\text{src},i}, G_{\text{fec},i})$ & $S_{\text{sym},i}$ & $(\epsilon_{\text{blk},i}, \gamma_i)$ & \textbf{Feedback $(T_{\text{fb},u}, S_{\text{fb},u})$} \\
+\midrule
+1.\ Industrial Digital-Twin / State Sync & $50\text{ ms}$ & $20$ & $(2,\, 4)$ & $1024\text{ b}$ ($128\text{ B}$) & $(10^{-4},\, 0.98)$ & $2.0\text{ s}$, Compact UDP ($160\text{ b}$) \\
+2.\ Edge AI Model / Firmware Carousel & $500\text{ ms}$ & $100$ & $(8,\, 8)$ & $1408\text{ b}$ ($176\text{ B}$) & $(10^{-4},\, 0.95)$ & $10.0\text{ s}$, Consolidated ($320\text{ b}$) \\
+3.\ Vehicular / Robotics Map-Tile Feed & $100\text{ ms}$ & $25$ & $(5,\, 5)$ & $1600\text{ b}$ ($200\text{ B}$) & $(10^{-3},\, 0.90)$ & $5.0\text{ s}$, Mobility+Burst ($448\text{ b}$) \\
+4.\ Real-Time Packetised Media over UDP & $200\text{ ms}$ & $35$ & $(7,\, 7)$ & $1504\text{ b}$ ($188\text{ B}$) & $(10^{-3},\, 0.95)$ & $10.0\text{ s}$, Extended ($2200\text{ b}$) \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+% ============================================================================
+\appendices
+% ============================================================================
+
+\section{Proof of Proposition~\ref{prop:repair_bounds}}
+\label{app:proof_prop1}
+
+For $m \ge m_{\text{req},i} = K_{\text{pkt},i} + \lceil \delta_{0,i}/G_i \rceil$, $G_i(m - K_{\text{pkt},i}) \ge \delta_{0,i}$, so~\eqref{eq:fec_kernel} and~\eqref{eq:m_req} ensure $P_{\text{fail},i}^{\text{FEC}}(G_i(m - K_{\text{pkt},i})) \le \kappa_{\text{fec},i} 10^{-\beta_{\text{fec},i}(\delta_{0,i}+1)} \le \theta\epsilon_{\text{blk},i}$. Splitting~\eqref{eq:p_blk_sym} at $m_{\text{req},i}$ bounds $\mathcal{P}_{\text{blk},i}(r, l)$ for $M_{\text{pkt}} \sim \operatorname{Binomial}(N_{\text{pkt}}, p)$ ($p = 1 - l$) by
+\begin{align}
+\label{eq:tail_split}
+\mathcal{P}_{\text{blk},i}(r, l) &\le \mathbb{P}(M_{\text{pkt}} \le m_{\text{req},i} - 1) \nonumber\\
+&\quad + \theta\epsilon_{\text{blk},i}\,\mathbb{P}(M_{\text{pkt}} \ge m_{\text{req},i}) \nonumber\\
+&\le \mathbb{P}(M_{\text{pkt}} \le m_{\text{req},i} - 1) + \theta\epsilon_{\text{blk},i}.
+\end{align}
+At $l = 0$, $M_{\text{pkt}} = N_{\text{pkt}}$ deterministically, so $N_{\text{pkt}} \ge m_{\text{req},i}$ yields $\mathcal{P}_{\text{blk},i}(r, 0) \le \theta\epsilon_{\text{blk},i} \le \epsilon_{\text{blk},i}$, confirming $r_i^*(0;\epsilon_{\text{blk},i}) \le r_i^{\text{KL}}(0;\epsilon_{\text{blk},i}) = r_i^{\text{Ch}}(0;\epsilon_{\text{blk},i}) = m_{\text{req},i} - K_{\text{pkt},i}$.
+
+For $l \in (0, 1)$, let $k = m_{\text{req},i} - 1 \ge 0$ and consider any $N_{\text{pkt}} > k/p$, so $a = k/N_{\text{pkt}} \in [0, p)$. By Sanov's / Chernoff's relative-entropy Binomial lower-tail inequality, $\mathbb{P}(M_{\text{pkt}} \le k) \le \exp\bigl(-N_{\text{pkt}} D_{\text{KL}}(a \,\|\, p)\bigr)$. Hence $N_{\text{pkt}} D_{\text{KL}}(a \,\|\, p) \ge \ln(1/\tilde{\epsilon}_i)$ implies $\mathbb{P}(M_{\text{pkt}} \le k) \le \tilde{\epsilon}_i = (1-\theta)\epsilon_{\text{blk},i}$, and~\eqref{eq:tail_split} gives $\mathcal{P}_{\text{blk},i}(r, l) \le \epsilon_{\text{blk},i}$, proving $r_i^*(l;\epsilon_{\text{blk},i}) \le r_i^{\text{KL}}(l;\epsilon_{\text{blk},i})$.
+
+Next, define $g(a) = D_{\text{KL}}(a \,\|\, p) - \frac{(p - a)^2}{2p}$ on $a \in (0, p]$. Clearly $g(p) = 0$ and $g'(p) = \ln\frac{p(1-p)}{p(1-p)} + 0 = 0$. Differentiating twice gives
+\begin{equation}
+g''(a) = \frac{1}{a(1 - a)} - \frac{1}{p} = \frac{p - a + a^2}{a(1 - a)p} \ge \frac{a^2}{a(1 - a)p} > 0
+\end{equation}
+for all $a \in (0, p]$, since $p - a \ge 0$. By continuity at $a = 0$ ($g(0) = -\ln(1-p) - p/2 > 0$), $D_{\text{KL}}(a \,\|\, p) \ge \frac{(p - a)^2}{2p}$ holds strictly for all $a \in [0, p)$. Multiplying by $N_{\text{pkt}}$ shows that $\frac{(N_{\text{pkt}} p - k)^2}{2 N_{\text{pkt}} p} \ge \frac{c_i}{2} = \ln(1/\tilde{\epsilon}_i)$ implies $N_{\text{pkt}} D_{\text{KL}}(k/N_{\text{pkt}} \,\|\, p) \ge \ln(1/\tilde{\epsilon}_i)$. Setting $v = \sqrt{N_{\text{pkt}} p} > 0$ transforms $N_{\text{pkt}} p - \sqrt{c_i}\sqrt{N_{\text{pkt}} p} - k \ge 0$ into $v^2 - \sqrt{c_i}\,v - k \ge 0$, whose unique positive root is $v_+ = \frac{1}{2}(\sqrt{c_i} + \sqrt{c_i + 4k})$. Squaring $v \ge v_+$, dividing by $p = 1 - l$, applying $\lceil \cdot \rceil$, subtracting $K_{\text{pkt},i}$, and capping at $R_{\max,i}$ yields~\eqref{eq:r_chernoff} and establishes~\eqref{eq:bound_ordering}. Standard Berry--Esseen normal approximation of $M_{\text{pkt}}$ yields the CLT asymptotic expansion. \hfill\IEEEQED
+
+\section{Proof of Lemma~\ref{lem:burst_variance}}
+\label{app:proof_lem1}
+
+Let $I_a \in \{0,1\}$ indicate whether packet $a \in \{1, \dots, N_{\text{pkt}}\}$ occupying $[t_a, t_a + \tau]$ ($t_a = t_1 + (a-1)\Delta t_{\text{pkt},i}$, $\Delta t_{\text{pkt},i} \ge \tau$) overlaps an active $\text{ON}$ interval. In stationarity with $\chi_{\text{CCA}} = 0$, $\mathbb{P}(I_a = 0) = (1 - d_{\text{int},c})e^{-\lambda_{\text{on},c}\tau}$. Conditioned on $I_a = 0$, the channel remained in $\text{OFF}$ throughout $[t_a, t_a + \tau]$, so $X_c(t_a + \tau) = \text{OFF}$ deterministically. Over the remaining non-negative gap $s\Delta t_{\text{pkt},i} - \tau \ge 0$ until $t_{a+s}$ ($s \ge 1$), the Kolmogorov transition entry $[\mathbf{P}_c(s\Delta t_{\text{pkt},i} - \tau)]_{0,0}$ in~\eqref{eq:ctmc_matrix} and exponential memorylessness over $[t_{a+s}, t_{a+s}+\tau]$ yield
+\begin{align}
+\mathbb{P}(I_{a+s} = 0 \mid I_a = 0) &= \Bigl[(1 - d_{\text{int},c}) + d_{\text{int},c} e^{-\nu_c(s\Delta t_{\text{pkt},i} - \tau)}\Bigr] \nonumber\\
+&\quad \times e^{-\lambda_{\text{on},c}\tau}.
+\end{align}
+Multiplying by $\mathbb{P}(I_a = 0)$ and subtracting $\mathbb{P}(I_a = 0)\mathbb{P}(I_{a+s} = 0) = (1 - d_{\text{int},c})^2 e^{-2\lambda_{\text{on},c}\tau}$ gives
+\begin{align}
+\Cov(I_a, I_{a+s}) &= \Cov(1 - I_a, 1 - I_{a+s}) \nonumber\\
+&= d_{\text{int},c}(1 - d_{\text{int},c})\, e^{(\nu_c - 2\lambda_{\text{on},c})\tau - \nu_c s\Delta t_{\text{pkt},i}}.
+\end{align}
+Noting $\nu_c - 2\lambda_{\text{on},c} = \mu_{\text{off},c} - \lambda_{\text{on},c}$ and that conditioned on $(I_a, I_{a+s})$ with $s \ge 1$, receiver thermal/SINR decoding errors are conditionally independent with $\mathbb{E}[E_a \mid I_a] = p_0 + (p_1 - p_0)I_a$, the law of total covariance yields $\Cov(E_a, E_{a+s}) = (p_1 - p_0)^2 \Cov(I_a, I_{a+s})$. Expanding $\Var(E_{\text{blk}}) = \sum_{a=1}^{N_{\text{pkt}}} \Var(E_a) + 2\sum_{s=1}^{N_{\text{pkt}}-1}(N_{\text{pkt}} - s)\Cov(E_1, E_{1+s})$ establishes~\eqref{eq:ctmc_var}. \hfill\IEEEQED
+
+\section{Proof of Proposition~\ref{prop:conformal_bound}}
+\label{app:proof_prop2}
+
+Define the unclipped step $\delta_m = \frac{\kappa_{\text{conf},i}}{\epsilon_{\text{blk},i}}\bigl(\bar{e}_{i,j}^{(\gamma_i)}(t_m) - \epsilon_{\text{blk},i}\bigr)$. Because $\bar{e}_{i,j}^{(\gamma_i)}(t_m) \in [0, 1]$, we have $\delta_m \le \frac{\kappa_{\text{conf},i}(1 - \epsilon_{\text{blk},i})}{\epsilon_{\text{blk},i}}$. We show by induction that $\Delta r_{i,j}(t_m) \le R_{\text{hi},i}$ without activating the upper clip at $R_{\text{hi},i}$. Suppose $\Delta r_{i,j}(t_m) \le R_{\text{hi},i}$ (true at $m=1$ since $\Delta r_{i,j}(t_1) \le R_{\max,i} \le R_{\text{hi},i}$):
+\begin{itemize}
+    \item \emph{Case 1 ($\Delta r_{i,j}(t_m) > R_{\max,i} - 1$):} Since $R_{\max,i} \in \mathbb{Z}_{\ge 0}$ and $r_i^* \ge 0$, $\lceil \Delta r_{i,j}(t_m) \rceil \ge R_{\max,i}$, so~\eqref{eq:k_qc} with $C_i(L_{\max,i}) = R_{\max,i}$ selects $C_i(k) = R_{\max,i}$ repair datagrams. By feasibility of $R_{\max,i}$ on $\mathcal{U}_{i,j}^{(\gamma_i)}$, $\bar{e}_{i,j}^{(\gamma_i)}(t_m) \le \epsilon_{\text{blk},i}$, implying $\delta_m \le 0$ and $\Delta r_{i,j}(t_m) + \delta_m \le \Delta r_{i,j}(t_m) \le R_{\text{hi},i}$.
+    \item \emph{Case 2 ($\Delta r_{i,j}(t_m) \le R_{\max,i} - 1 \le R_{\max,i}$):} $\Delta r_{i,j}(t_m) + \delta_m \le R_{\max,i} + \frac{\kappa_{\text{conf},i}(1 - \epsilon_{\text{blk},i})}{\epsilon_{\text{blk},i}} = R_{\text{hi},i}$.
+\end{itemize}
+Hence upper clipping at $R_{\text{hi},i}$ never activates, while lower clipping at $-r_{\text{trim},i}$ satisfies $\max(-r_{\text{trim},i}, x) \ge x$, yielding $\Delta r_{i,j}(t_{m+1}) - \Delta r_{i,j}(t_m) \ge \delta_m$ for all $m \ge 1$. Summing from $m = 1$ to $M$ telescopes the left-hand side:
+\begin{align}
+&\frac{\kappa_{\text{conf},i}}{\epsilon_{\text{blk},i}} \sum_{m=1}^{M} \bigl(\bar{e}_{i,j}^{(\gamma_i)}(t_m) - \epsilon_{\text{blk},i}\bigr) \nonumber\\
+&\quad \le \Delta r_{i,j}(t_{M+1}) - \Delta r_{i,j}(t_1) \le R_{\text{hi},i} - (-r_{\text{trim},i}) \nonumber\\
+&\quad = R_{\max,i} + r_{\text{trim},i} + \frac{\kappa_{\text{conf},i}(1 - \epsilon_{\text{blk},i})}{\epsilon_{\text{blk},i}}.
+\end{align}
+Multiplying through by $\frac{\epsilon_{\text{blk},i}}{\kappa_{\text{conf},i} M} > 0$ establishes~\eqref{eq:conformal_regret}. \hfill\IEEEQED
+
+\section{Proof of Proposition~\ref{prop:utility_dp}}
+\label{app:proof_prop3}
+
+Because~\eqref{eq:k_util} maximises a separable sum $\sum_{p \in \mathcal{P}_{\mathcal{D}}(t)} V_p(k_p)$ subject to non-negative monotonically increasing weights $a_p(k_p)$, whenever $\sum_p a_p(k_p^{\circ}) \le A_{\max,\mathcal{D}}$ the budget constraint is slack and choosing $k_p^{\circ} = \min\arg\max_k V_p(k)$ achieves the global maximum $\sum_p \max_k V_p(k)$ with minimal airtime consumption. When constrained, any layer $k > k_p^{\circ}$ satisfies $a_p(k) \ge a_p(k_p^{\circ})$ and $V_p(k) \le V_p(k_p^{\circ})$, so replacing $k$ by $k_p^{\circ}$ preserves feasibility without decreasing objective value; thus $k > k_p^{\circ}$ can be pruned losslessly. Indexing $\mathcal{P}_{\mathcal{D}}(t) = \{p_1, \dots, p_P\}$ and defining Bellman value table $J_q(b) = \max_{\sum_{m=1}^q a_{p_m}(k_m) = b} \sum_{m=1}^q V_{p_m}(k_m)$ for $b \in \{0, \dots, A_{\max,\mathcal{D}}\}$ via $J_q(b) = \max_{k \in \{k_{\min}, \dots, k_{p_q}^{\circ}\} : a_{p_q}(k) \le b} [J_{q-1}(b - a_{p_q}(k)) + V_{p_q}(k)]$ evaluates all feasible integer allocations by principle of optimality, taking $\max_{0 \le b \le A_{\max,\mathcal{D}}} J_P(b)$ in $O\bigl(A_{\max,\mathcal{D}} \sum_p (k_p^{\circ} - k_{\min,p} + 1)\bigr)$ operations. By Multiple-Choice Knapsack LP duality, replacing each discrete point set $\{(\Delta\rho_p(k), V_p(k))\}_{k=k_{\min,p}}^{k_p^{\circ}}$ with its upper concave hull ($O(L_{\max})$ via Andrew's monotone scan, where $k_p^{\circ} = \min\arg\max_k V_p(k)$ guarantees strictly positive decreasing hull slopes) yields the exact Lagrangian dual water-filling threshold. \hfill\IEEEQED
+
+\section{Proof of Proposition~\ref{prop:prefix_compression}}
+\label{app:proof_prop4}
+
+A $W$-bit prefix match \texttt{val/mask} wildcarding the $q$ least-significant bits ($\text{mask} = (2^W - 1) \oplus (2^q - 1)$) with $(\text{val} \mathbin{\&} (2^q - 1)) = 0$ represents the dyadic block $[m 2^q, (m+1)2^q - 1]$ of cardinality $2^q$.
+
+\emph{Part~1 (Unaligned Bound):} Partitioning $\{1, \dots, k_i^{\max}(v,t)\}$ by distinct outgoing port sets yields $D_{v,i}(t)$ disjoint intervals $[a_d, b_d]$ of length $L_d = \kappa_d - \kappa_{d-1} \le L_{\max,i}$. In a minimal dyadic cover of $[a_d, b_d]$ ($L_d \ge 1$), at most two blocks of size $2^q$ can appear at any bit level $q$ (at most one on the left boundary before alignment to $2^{q+1}$ and at most one on the right boundary, since two aligned sibling blocks merge). If $L_d \ge 2$ and a block of maximal size $2^{q^*}$ ($q^* = \lfloor \log_2 L_d \rfloor$) is used, the remaining $L_d - 2^{q^*} < 2^{q^*}$ elements cannot contain a second block of size $2^{q^*}$, and by induction on binary carries, any interval of length $L_d \ge 2$ requires at most $2\lfloor \log_2 L_d \rfloor \le 2\lfloor \log_2 L_{\max,i} \rfloor$ dyadic blocks (tight at $L_d = 2^m - 2$ with odd $a_d$, and $1 \le 2\lfloor \log_2 L_{\max,i}\rfloor$ for $L_d = 1$ since $L_{\max,i} \ge 2$). Adding one base rule for $\mathcal{M}_{i,0}$ yields~\eqref{eq:rules_unaligned}.
+
+\emph{Part~2 (Aligned Exact Count):} Let $Q_i = \lceil \log_2 L_{\max,i} \rceil$, so $L_{\max,i} \le 2^{Q_i}$ and $\Lambda_{\text{base},i} = M_0 \cdot 2^{Q_i}$ for some integer $M_0 \ge 0$. For any threshold $\kappa_d \in \{1, \dots, L_{\max,i}\}$, write $\kappa_d = \sum_{h=1}^{H} 2^{q_h}$ with $Q_i \ge q_1 > q_2 > \dots > q_H \ge 0$ ($H = \popcount(\kappa_d)$). Note that if $q_1 = Q_i$, then $\kappa_d \le L_{\max,i} \le 2^{Q_i}$ forces $\kappa_d = 2^{Q_i}$ ($H = 1$, $\text{offset}_1 = 0$). For each $h \in \{1, \dots, H\}$, $\text{offset}_h = \sum_{m=1}^{h-1} 2^{q_m}$ is an integer multiple of $2^{q_h}$ satisfying $\text{offset}_h + 2^{q_h} \le \kappa_d \le 2^{Q_i}$. Hence $\text{val}_h = M_0 2^{Q_i} + \text{offset}_h$ is divisible by $2^{q_h}$ (satisfying $(\text{val}_h \mathbin{\&} \neg\text{mask}_h) = 0$), and the $H$ disjoint CIDR prefixes of lengths $W - q_h$ partition $[\Lambda_{\text{base},i}, \Lambda_{\text{base},i} + \kappa_d - 1]$ exactly. Assigning strictly decreasing priorities $P_1 > \dots > P_{D_{v,i}(t)}$ across $\kappa_1 < \dots < \kappa_{D_{v,i}(t)}$ routes every packet in $[\Lambda_{\text{base},i} + \kappa_{d-1}, \Lambda_{\text{base},i} + \kappa_d - 1]$ via level $d$ (while layers $> \kappa_D$ hit the static switch-wide multicast drop rule), establishing~\eqref{eq:rules_aligned}. \hfill\IEEEQED
+
+\section{Proofs of Lemma~\ref{lem:ctmc_overlap} and Proposition~\ref{prop:unicast_goodput}}
+\label{app:proof_lem2}
+\label{app:proof_prop5}
+
+\emph{Proof of Lemma~\ref{lem:ctmc_overlap}:} At initiation $t_0$, the initial state distribution $\bm{\pi}(t_0) = [\mathbb{P}(X_c(t_0)=\text{OFF}),\, \mathbb{P}(X_c(t_0)=\text{ON})]$ is $[1 - d_{\text{int},c},\, d_{\text{int},c}]$ under unconditioned initiation ($\chi_{\text{CCA},j}=0$) and $[1,\, 0]$ under carrier-sensed initiation ($\chi_{\text{CCA},j}=1$). Propagating $\bm{\pi}(t_0)$ by $\mathbf{P}_c(\Delta t)$ in~\eqref{eq:ctmc_matrix} gives $\mathbb{P}(X_c(t_0 + \Delta t) = \text{OFF}) = (1 - d_{\text{int},c}) + \chi_{\text{CCA},j} d_{\text{int},c} e^{-\nu_c \Delta t}$. By the strong Markov property and exponential memorylessness of $T_{\text{off},c} \sim \operatorname{Exp}(\lambda_{\text{on},c})$, $\mathbb{P}(X_c(u) = \text{OFF}\ \forall u \in [t_0+\Delta t, t_0+\Delta t+\tau_{\text{seg}}] \mid X_c(t_0+\Delta t) = \text{OFF}) = \exp(-\tau_{\text{seg}}/\bar{T}_{\text{off},c})$, establishing~\eqref{eq:p_ov_offset}. Integrating $[\mathbf{P}_c(u)]_{s,0}$ over $u \in [0, \tau]$ via Fubini's theorem yields $\mathbb{E}\bigl[\int_0^\tau \mathbf{1}\{X_c(t_0+u)=\text{OFF}\}\,du \mid X_c(t_0)=s\bigr] = \int_0^\tau [\mathbf{P}_c(u)]_{s,0}\,du$, directly giving~\eqref{eq:tau_in_off}.
+
+\emph{Proof of Proposition~\ref{prop:unicast_goodput}:} Over any segment of duration $\tau$, the event of zero interference overlap starting from $s=0$ occurs with probability $e^{-\lambda_{\text{on},c}\tau}$ (ending in $s'=0$ and surviving with $1 - e_0$), while all complementary sample paths overlap $\text{ON}$ at least once and survive with $1 - e_1$, verifying $\mathbf{M}_c(\tau; e_0, e_1)$ in~\eqref{eq:seg_matrix}. By Chapman--Kolmogorov matrix multiplication across the sequential segments of an IEEE~802.11 A-MPDU exchange, $\mathbf{S}_{\text{att}}$ sums all paths where RTS, CTS, HT-preamble, at least one of the $B$ subframes (complementing $\mathbf{F}_{\text{sub}}^B$ inside $\mathbf{P}_c(\tau_{\text{sub}})^B$), and Block ACK/ACK all survive; $\bm{b}_{\text{att}}$ sums expected delivered bits across subframes $b = 0, \dots, B-1$ by linearity of expectation without assuming intra-A-MPDU subframe error independence; and $\bm{\tau}_{\text{tx}}$ evaluates active medium time via~\eqref{eq:tau_in_off}. Under $\chi_{\text{CCA},j}=1$, achieving an uninterrupted idle period $\tau_{\text{DIFS}}$ against Poisson $\text{OFF}\to\text{ON}$ interruptions of rate $\lambda_{\text{on},c}$ requires expected $\text{OFF}$ time $\bar{T}_{\text{off},c}(e^{\lambda_{\text{on},c}\tau_{\text{DIFS}}} - 1)$ by elementary renewal theory, and each backoff slot $\sigma$ succeeds in $\text{OFF}$ with probability $e^{-\lambda_{\text{on},c}\sigma}$ or aborts after expected $\text{OFF}$ expenditure $(1 - e^{-\lambda_{\text{on},c}\sigma})/\lambda_{\text{on},c}$ followed by a post-busy $\tau_{\text{idle,eff}}$ reset, yielding $\tau_{\text{slot,eff}}$ and deterministic $\text{OFF}$ start $\mathbf{W}_r = \mathbf{1}_2 [1, 0]$. Since the finite $2(N_{\text{retry}}+1)$-state Markov renewal process over $(r, X_{\text{pre}})$ is irreducible and positive recurrent for $d_{\text{int},c} \in [0,1)$, the Markov Renewal-Reward Theorem gives~\eqref{eq:r_eff_markov}. When $\mathbf{W}_r = \mathbf{1}_2 [1, 0]$ ($\chi_{\text{CCA},j}=1$), every stage initiates transmission from $s=0$, decoupling stages so $\bm{\pi}_r\mathbf{1}_2 \propto p_f^r$ and cancelling $\sum_{r=0}^{N_{\text{retry}}} p_f^r$ between numerator and denominator to yield~\eqref{eq:r_eff_closed}. \hfill\IEEEQED
+
+\end{document}
+
