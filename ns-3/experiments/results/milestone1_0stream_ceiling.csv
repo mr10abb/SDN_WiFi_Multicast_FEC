@@ -1,0 +1,2 @@
+n_runs,ns3_0stream_mean_mbps,ns3_0stream_sd_mbps,ns3_0stream_ci95_mbps,matlab_0stream_mbps,thesis_table5_mbps,abs_err_vs_matlab_mbps,rel_err_vs_matlab_pct
+5,54.281690,0.007024,0.008722,54.361200,54.66,0.079510,0.1463

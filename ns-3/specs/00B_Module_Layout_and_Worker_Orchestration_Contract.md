@@ -11,9 +11,10 @@ To eliminate API drift across NS-3 and `ofswitch13` releases, the workspace buil
 - **NS-3 Release:** `ns-3.40` (`https://gitlab.com/nsnam/ns-3-dev.git`, tag `ns-3.40`) — officially supported CMake + C++20 release for `ofswitch13 5.2.3` on Ubuntu 24.04 (`g++ 13.3.0`, `cmake 3.28.3`, `ninja`, `libboost 1.83`).
 - **OpenFlow 1.3 Module:** `ofswitch13` tag `5.2.3` (`https://github.com/ljerezchaves/ofswitch13.git` cloned into `ns-3.40/contrib/ofswitch13`).
 - **BOFUSS Switch Library:** Automatically fetched and built by `ofswitch13/CMakeLists.txt` (`https://github.com/ljerezchaves/ofsoftswitch13.git`, commit `1b6106e3e3814c50b323e43b6bb2dec5ab13ffe7`, pre-generated `./configure`).
-- **Required NS-3 Patches (Applied Once During Bootstrap):**
+- **Required NS-3 & Ubuntu 24.04 Patches (Applied & Verified During `WP-0` Bootstrap):**
   1. `patch -p1 < contrib/ofswitch13/utils/ofswitch13-3_40.patch` (adds raw OpenFlow receive hooks on `CsmaNetDevice` and `VirtualNetDevice`).
-  2. `patch -p1 < contrib/ofswitch13/utils/csma-full-duplex-3_40.patch` (if provided in `utils/`; enables true full-duplex switched Ethernet on point-to-point 2-device `CsmaChannel` links so inter-switch and switch-to-AP wired links never suffer artificial 1980s coax half-duplex CSMA/CD collisions!).
+  2. `patch -p1 < contrib/ofswitch13/utils/csma-full-duplex-3_40.patch` (enables true full-duplex switched Ethernet via `Config::SetDefault("ns3::CsmaChannel::FullDuplex", BooleanValue(true))` on 2-device `CsmaChannel` links so inter-switch and switch-to-AP wired links never suffer half-duplex CSMA/CD collisions).
+  3. Ubuntu 24.04 (`glibc >= 2.38`) `strlcpy` C/C++ guard: `check_symbol_exists(strlcpy "string.h" SYSTEM_HAS_STRLCPY)` $\implies$ `add_definitions(-DHAVE_STRLCPY=1)` applied in `contrib/ofswitch13/CMakeLists.txt`, `contrib/sdn-multicast-fec/CMakeLists.txt`, and `build/include/bofuss/util.h`.
 
 ```bash
 # Exact Bootstrap Sequence (Executed at Start of Task 5 Before Worker Coding)
@@ -186,10 +187,11 @@ enum class ControlPolicyMode : uint8_t {
     NONSDN_N1_STATIC_DUMB_L2     = 3, // True Non-SDN N1: Fixed r_static (40%), Dumb L2 STP flood (zero OpenFlow)
     NONSDN_N2_IGMP_E2E_SENDER    = 4, // True Non-SDN N2: RFC 4541 IGMPv2-snooping L2 + E2E Sender-Adaptive FEC (zero OpenFlow)
     NONSDN_N3_IGMP_SAFEC_LAYERED = 5, // True Non-SDN N3: RFC 4541 IGMPv2-snooping L2 + Receiver-Driven Per-Layer IGMP / SAFEC (zero OpenFlow)
-    BASELINE_SDN_EDGE_ONLY_DROP  = 6, // SDN Ablation B2: Adaptive at AP egress port, no core tree pruning
-    BASELINE_SDN_SAFEC_UNION     = 7, // SDN Ablation B3: Worst-UE union over OpenFlow switches
-    BASELINE_ERED_QUEUE_FEC      = 8, // Heuristic Baseline B4a: AP queue-threshold FEC throttling
-    BASELINE_WINDOW_STEP_RULE    = 9  // Heuristic Baseline B4b: Fixed +-1 layer windowed step rule
+    NONSDN_N4_IGMP_AP_M2U        = 6, // True Non-SDN N4: RFC 4541 IGMPv2-snooping L2 + In-AP Multicast-to-Unicast (IEEE 802.11aa DMS / RFC 6085, r=0)
+    BASELINE_SDN_EDGE_ONLY_DROP  = 7, // SDN Ablation B2: Adaptive at AP egress port, no core tree pruning
+    BASELINE_SDN_SAFEC_UNION     = 8, // SDN Ablation B3: Worst-UE union over OpenFlow switches
+    BASELINE_ERED_QUEUE_FEC      = 9, // Heuristic Baseline B4a: AP queue-threshold FEC throttling
+    BASELINE_WINDOW_STEP_RULE    = 10 // Heuristic Baseline B4b: Fixed +-1 layer windowed step rule
 };
 
 enum class RuleCompressionMode : uint8_t {

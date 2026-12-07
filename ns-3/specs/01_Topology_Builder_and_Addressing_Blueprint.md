@@ -14,7 +14,7 @@
    - **Do NOT** call `InternetStackHelper::Install(...)` on `switchNodes` or `controllerNode` (`OFSwitch13InternalHelper` installs the stack on `controllerNode` internally and crashes if called twice or if a second `Application` is installed on `controllerNode`!).
    - **Do NOT** assign IPv4 addresses to `CsmaNetDevice` ports that belong to switches or AP `BridgeNetDevice` ports.
    - Place `TelemetryServerApp` on its own dedicated wired `Node` (`telemetryServerNode`, IPv4 `10.1.0.254`), never on `controllerNode`.
-   - Use 2-device point-to-point `CsmaChannel` links (`DataRate = B_e`, `Delay = linkDelay`, default `1Gbps` / `100us`) for every directed/bidirectional wired link `(u, v)`, recording the exact 1-based OpenFlow switch port numbers `(portOnU, portOnV)` returned by `OFSwitch13Device::AddSwitchPort(portDev)` (ports in OpenFlow 1.3 start at `1`).
+   - Use 2-device point-to-point `CsmaChannel` links (`Config::SetDefault("ns3::CsmaChannel::FullDuplex", BooleanValue(true))`, `DataRate = B_e`, `Delay = linkDelay`, default `1Gbps` / `100us`) for every directed/bidirectional wired link `(u, v)`, recording the exact 1-based OpenFlow switch port numbers `(portOnU, portOnV)` returned by `OFSwitch13Device::AddSwitchPort(portDev)` (ports in OpenFlow 1.3 start at `1`).
 
 ---
 
@@ -55,6 +55,10 @@ struct ApCellSpec {
     MulticastMacMode macMode = MulticastMacMode::MODE_A_TXOP_BURST;
     uint16_t numBurstFrames= 16;
     Time     beaconInterval= MicroSeconds(102400); // 100 TU
+    // Benchmark N4 ONLY (False in Proposed Wired-SDN & N1..N3!):
+    bool     enableMulticastToUnicast = false; // IEEE 802.11aa DMS / RFC 6085 L2 M2U conversion
+    bool     m2uUseAutoRate           = true;  // True = MinstrelHtWifiManager; False = fixed m2uUnicastMode
+    std::string m2uUnicastMode        = "HtMcs6";
 };
 
 struct UnicastCompetitorSpec {
@@ -74,7 +78,9 @@ struct UnicastCompetitorSpec {
 
 struct TopologyBuildConfig {
     TopologyPreset preset          = TopologyPreset::T1_TWO_AP_COCHANNEL_BENCHMARK;
-    bool     enableNonSdnIgmpSnooping = false; // T3 only: false = N1 Dumb L2 flood; true = N2/N3 RFC 4541 IGMPv2 snooping
+    bool     enableNonSdnIgmpSnooping = false; // T3 only: false = N1 Dumb L2 flood; true = N2/N3/N4 RFC 4541 IGMPv2 snooping
+    bool     enableApMulticastToUnicast = false; // True in Benchmark N4 ONLY (propagated to ApCellSpec)
+    bool     m2uUseAutoRate        = true;     // Benchmark N4 rate manager toggle
     bool     useInNetworkVnf       = false; // False = Integrated sender; True = 2-port VNF node
     uint16_t numSenders            = 1;     // Head-end sender hosts (flows can share or split senders)
     uint32_t numUesTotal           = 40;    // Distributed across APs or explicit per-AP counts

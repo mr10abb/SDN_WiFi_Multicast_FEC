@@ -29,7 +29,7 @@ Must expose **every** runtime parameter via `CommandLine cmd(__FILE__)` so Task 
 - `--exp=<string>`: Preset scenario selector (`"exp1_duty_sweep"`, `"exp1_thesis_1to4_streams"`, `"exp2_udp_archetypes"`, `"exp3_spatial_outliers"`, `"exp4_multiflow_multiap"`, `"exp5_transient_mobility"`, or `"custom"`).
 - `--policy=<string>`:
   - **Proposed Wired-SDN Policies:** `"policy_a"`, `"open_loop"`, `"policy_b_mckp"`.
-  - **True Non-SDN Benchmark Systems (`Blueprint 11`, auto-selects Topology `T3` with zero OpenFlow switches):** `"nonsdn_n1_static"` (Dumb L2 STP flood + static 40% FEC), `"nonsdn_n2_e2e_sender"` (RFC 4541 IGMPv2-snooping L2 switches + End-to-End Sender-Adaptive FEC), `"nonsdn_n3_safec_igmp"` (RFC 4541 IGMPv2-snooping L2 switches + Receiver-Driven Per-Layer Multicast / SAFEC).
+  - **True Non-SDN Benchmark Systems (`Blueprints 06 & 11`, auto-selects Topology `T3` with zero OpenFlow switches):** `"nonsdn_n1_static"` (Dumb L2 STP flood + static 40% FEC), `"nonsdn_n2_e2e_sender"` (RFC 4541 IGMPv2-snooping L2 switches + End-to-End Sender-Adaptive FEC), `"nonsdn_n3_safec_igmp"` (RFC 4541 IGMPv2-snooping L2 switches + Receiver-Driven Per-Layer Multicast / SAFEC), `"nonsdn_n4_ap_m2u"` (RFC 4541 IGMPv2-snooping L2 switches + In-AP IEEE 802.11aa DMS / RFC 6085 Multicast-to-Unicast with $r = 0$, plus `--m2uAutoRate=<bool>` default `true` for `MinstrelHtWifiManager`).
   - **SDN Ablations & Heuristic Controller Baselines:** `"sdn_edge_only"`, `"sdn_safec"`, `"ered"`, `"step_rule"`.
 - `--compression=<string>`: `"aligned_cidr"`, `"unaligned_dyadic"`, `"exact_of10"`.
 - `--maskWidth=<uint8>`: `32` (strict OF 1.3 IPv4 CIDR) or `16` (L4 port).
@@ -81,8 +81,9 @@ Must expose **every** runtime parameter via `CommandLine cmd(__FILE__)` so Task 
      - Feedback packets genuinely traverse Wi-Fi + OpenFlow switches to `TelemetryServerApp`,
      - Protected $\gamma_i$-subcohort post-FEC block failure satisfies Proposition 2 (`<= eps_blk` + finite-time bound) while ignoring dead-zone outliers,
      - Roaming UE re-associates to the target AP, emits wire IGMPv2 Join, and triggers dynamic OpenFlow tree branch grafting without packet loops.
-6. **`TestV6_TrueNonSdnL2IgmpSnoopingAndBenchmarksN1ToN3`:**
-   - Runs Topology `T3` (zero OpenFlow switches, zero SDN controller) across all three true Non-SDN benchmarks (`N1`, `N2`, `N3`):
+6. **`TestV6_TrueNonSdnL2IgmpSnoopingAndBenchmarksN1ToN4`:**
+   - Runs Topology `T3` (zero OpenFlow switches, zero SDN controller) across all four true Non-SDN benchmarks (`N1`–`N4`):
      - Verifies `N1` floods all STP branches at fixed $r_{\text{static}}$ while `N2` (`enableIgmpSnooping = true`) prunes unsubscribed AP branches via RFC 4541 IGMPv2 snooping (with multi-UE last-member Leave correctness) yet suffers the single-rate $\max_j r_{i,j}$ bottleneck across heterogeneous multi-AP cells.
      - Verifies `N3` (`NONSDN_N3_IGMP_SAFEC_LAYERED`) pulls 100% repair layers onto any AP containing a single dead-zone outlier UE and grows `NonSdnL2Switch::GetSnoopedMulticastGroupCount()` as $O(S \cdot L_{\max})$.
+     - Verifies `N4` (`NONSDN_N4_IGMP_AP_M2U`) replicates RFC 6085 L2-unicast frames transparently to subscribed UE multicast sockets (`r = 0`), exhibits low airtime at $N_{\text{UE}} = 1$ vs. linear $O(N_{\text{UE}})$ airtime saturation at $N_{\text{UE}} = 20$ (compounded by outlier `MinstrelHt` down-shifting), and purges `m_groupStaMacs` cleanly upon UE `"DeAssociated"`.
 

@@ -5,11 +5,11 @@
 
 ---
 
-## 1. Why Three True Non-SDN Benchmarks Make Journal 1 Reviewer-Proof
+## 1. Why Four True Non-SDN Benchmarks Make Journal 1 Reviewer-Proof
 
-A top-tier Q1 IEEE reviewer will ask: *"Why do you need an OpenFlow 1.3 SDN fabric? Couldn't an operator just use commodity non-SDN IGMP-snooping Ethernet switches with either (a) sender-side adaptive FEC or (b) receiver-driven per-layer IGMP multicast?"*
+A top-tier Q1 IEEE reviewer will ask: *"Why do you need an OpenFlow 1.3 SDN fabric or groupcast AL-FEC? Couldn't an operator just use commodity non-SDN IGMP-snooping Ethernet switches with (a) sender-side adaptive FEC, (b) receiver-driven per-layer IGMP multicast, or (c) commodity in-AP Multicast-to-Unicast conversion (IEEE 802.11aa DMS)?"*
 
-By adding this compact (~180-line) non-SDN module on Topology `T3` (identical physical wired links, identical unmodified Wi-Fi APs, identical UEs, and identical RF interference, but **no OpenFlow switches and no SDN controller**), we evaluate **three genuine Non-SDN benchmark architectures**:
+By combining this compact (~180-line) non-SDN wired switch module with the ~55-line `NonSdnApM2uBridge` in `Blueprint 06` on Topology `T3` (identical physical wired links, identical non-SDN Wi-Fi APs, identical UEs, and identical RF interference, with **no OpenFlow switches and no SDN controller**), we evaluate **four genuine Non-SDN benchmark architectures**:
 
 1. **Benchmark `N1` — Legacy Non-SDN Dumb Layer-2 STP + Static Worst-Case FEC (40%)** *(Thesis Non-SDN Baseline)*:
    - Wired switches run standard IEEE 802.1D MAC learning over the loop-free Spanning Tree (`inLegacyStp == true`) with **IGMP snooping disabled** (`enableIgmpSnooping = false`).
@@ -23,7 +23,11 @@ By adding this compact (~180-line) non-SDN module on Topology `T3` (identical ph
    - Wired switches run pure non-SDN **RFC 4541 IGMPv2 Snooping** (`enableIgmpSnooping = true`).
    - Head-end sender emits $L_{\max,i}$ separate IPv4 multicast groups `239.193.i.1` .. `239.193.i.L_max` (`MakeSafecLayerGroup(flowId, n)`).
    - Each UE independently estimates its required layer count $k_u(t)$ from its local pre/post-FEC loss and emits real wire `Igmpv2Header` Join (`0x16`) / Leave (`0x17`) packets for groups `1 .. k_u(t)`.
-   - Because standard non-SDN IGMP-snooping switches forward group `n` out an AP port whenever **at least one UE** on that AP has joined group `n`, each AP receives $\max_{u \in \mathcal{U}_{i,j}} k_u(t)$ — demonstrating authentically on a real non-SDN L2 network both (i) **complete vulnerability to 5% dead-zone outlier UEs** and (ii) **$O(S \cdot L_{\max})$ L2 multicast forwarding state explosion** (`GetActiveGroupEntries()`) compared to Wired-SDN's $\operatorname{popcount}(\kappa_d)$ CIDR rules!
+   - Because standard non-SDN IGMP-snooping switches forward group `n` out an AP port whenever **at least one UE** on that AP has joined group `n`, each AP receives $\max_{u \in \mathcal{U}_{i,j}} k_u(t)$ — demonstrating authentically on a real non-SDN L2 network both (i) **complete vulnerability to 5% dead-zone outlier UEs** and (ii) **$O(S \cdot L_{\max})$ L2 multicast forwarding state explosion** (`GetSnoopedMulticastGroupCount()`) compared to Wired-SDN's $\operatorname{popcount}(\kappa_d)$ CIDR rules!
+4. **Benchmark `N4` — Non-SDN IGMPv2-Snooping Layer-2 Switches + In-AP Multicast-to-Unicast Conversion (IEEE 802.11aa DMS / Enterprise AP M2U, 0% AL-FEC)**:
+   - Wired switches run non-SDN **RFC 4541 IGMPv2 Snooping** (`enableIgmpSnooping = true`); head-end sender emits systematic packets only ($r = 0$, 0% AL-FEC; UE application telemetry disabled $\pi_{\text{fb}} = 0$).
+   - Each non-SDN Wi-Fi AP enables standard commodity **Layer-2 Multicast-to-Unicast conversion** (`NonSdnApM2uBridge` in `Blueprint 06`, matching Linux bridge `multicast_to_unicast=1`, Cisco VideoStream / Aruba DMO, and IEEE 802.11aa DMS / RFC 6085): snooping wireless STA MAC addresses from `Igmpv2Header` Joins/Leaves and replicating each multicast frame into $U_j$ individual IEEE 802.11 QoS unicast frames (`dstMac = staMac`, `dstIp = 239.192.i.1`) benefiting from `MinstrelHtWifiManager` auto-rate adaptation, A-MPDU aggregation, and 802.11 MAC ARQ retries.
+   - **What it demonstrates scientifically:** At $N_{\text{UE}} = 1\text{–}2$ UEs/AP, `N4` performs excellently; beyond the crossover ($N_{\text{UE}} \gtrsim 4\text{–}6$, collapsing at $N_{\text{UE}} = 15\text{–}50+$), wireless airtime explodes linearly as $O(U_j)$ (versus $O(1)$ for Wired-SDN + Groupcast AL-FEC), and even a single 5% cell-edge/dead-zone outlier UE steps `MinstrelHt` down to 6.5 Mbps `HtMcs0` with 5 MAC retries per packet, saturating the AP TX queue and starving co-channel unicast traffic!
 
 ---
 
