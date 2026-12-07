@@ -1,0 +1,1153 @@
+Phase A: Shared Mathematical & Software Foundations
+Finalise the corrected mathematical models for both Paper 1 (fixed wireless speed, wired-SDN tree pruning, bitwise port-mask memory bounds, Renewal-Reward unicast throughput) and Paper 2 (variable wireless speed + error correction, clean-signal loss predictor, dual-loop post-FEC error offset).
+Implement both mathematical models in MATLAB with zero artificial calibration constants (Ccal=0) to generate reference curves and select exact hardware attenuator values.
+Write the shared C++/Python production software from scratch: (a) 200 ms RaptorQ video/repair sender with power-of-two aligned UDP source ports (49152 upwards), (b) lightweight Pi receiver and decoder logging pre-FEC loss, post-FEC loss, and clean-packet signal strength (RSSI/SNR), (c) local SQLite/FastAPI logging server, and (d) modular OpenFlow 1.3 controller (os-ken / Ryu).
+Phase B: Paper 1 Execution (Wired-SDN Core + Unmodified Non-SDN APs)
+Build the NS-3 simulation (ns-3.4x + ofswitch13 + SpectrumWifiPhy) for a multi-switch OpenFlow wired core feeding plain Wi-Fi APs across 50–200 spatially distributed receivers.
+Implement competing baselines (Static 40%, SAFEC IGMP union rule, MuDRA windowed step rule, and ERED-FEC queue-throttled rule) alongside your Open-Loop ECDF and Dual-Loop Conformal/Utility selectors in NS-3.
+Assemble the 4-tier conducted coaxial RF bench (shielded AP1 and AP2 boxes, splitters, stepped fixed attenuators, backward-oriented directional couplers, and 12–16 USB-cabled Pi 3B+ clients + 1 clean unicast client).
+Implement the live SDR random-burst noise generator (exponential ON and OFF waiting times) and verify preamble vs payload collision behaviour using a tapped monitor-mode Wi-Fi sniffer plus SDR gate-timestamp logging.
+Run Paper 1 NS-3 sweeps and conducted hardware experiments, overlay MATLAB theoretical curves, and write Paper 1.
+Phase C: Paper 2 Execution (Edge SDN-AP with Joint Wireless Speed + FEC Control)
+Extend the NS-3 topology by replacing the OpenFlow core switches with plain Layer-2 Ethernet bridges and placing OFSwitch13Device + the internal DSCP speed-tagging shim + SdnApWifiManager inside each edge SDN-AP.
+Implement Paper 2's competing baselines (Static MCS 2 + 40% FEC, FEC-Only SDN-AP, SM-SDN@Play uncoded rate probing, and DEWRiM-style worst-receiver joint rate/FEC) against your Joint MCS + FEC SDN-AP controller in NS-3.
+Re-cable the Ethernet side of the hardware bench to use a plain unmanaged Layer-2 switch feeding an inline Raspberry Pi 4B OpenFlow 1.3 bridge attached to AP1 (actuating live 5 GHz multicast speed changes on AP1—or using a single-box Linux mt76 OpenWrt/Ubuntu SDN-AP—while filtering UDP repair ports in Open vSwitch).
+Run Paper 2 NS-3 and conducted hardware experiments (single-stream multi-tier SNR sweeps, two-stream coupled per-AP speed vs decoupled per-stream speed, and transient step tests), overlay MATLAB curves, and write Paper 2.
+2. Step-by-Step From-Scratch Development Process
+Level 1: Mathematical Modelling and MATLAB Reference Solver
+Protocol Timing Module (wifi_timings.m): Code the exact IEEE 802.11a/n 5 GHz symbol-ceiling equations (20 µs legacy header, 36 µs high-throughput header, 4 µs symbol length, 16 service bits, 6 tail bits, 32-bit aggregated subframe delimiters, and 32-byte Compressed Block ACK). Provide a toggle between Mode A (back-to-back multicast bursts separated by 16 µs SIFS) and Mode B (standard per-packet Wi-Fi contention with 34 µs DIFS + average 7.5 backoff slots).
+RaptorQ Block-Failure Module (raptorq_sizing.m): Code the exact Binomial sum over RFC 6330's failure curve (10-2(+1) for symbol overhead 0, with G=7 symbols per packet and Kpkt=35 video packets per 200ms window) to find the smallest repair packet count r*(l) keeping post-FEC block failure below blk=10-3. Code the closed-form Gaussian quadratic formula alongside it to verify that the two match within 1 packet across 0l0.80.
+Random-Burst Collision & Receiver Loss Module (interference_loss.m): Code the memoryless exponential ON/OFF overlap formula Pov() for both hidden-node noise (CCA=0, router transmits through noise) and audible noise (CCA=1, router pauses during noise). Map clean signal-to-noise ratio (u(0)) and during-burst signal-to-interference-plus-noise ratio (u(int)) into per-receiver marginal packet loss lu.
+Unicast Renewal-Reward Throughput Module (unicast_goodput.m): Subtract audible noise time, beacon time (using 20 TU = 20.48 ms), multicast video + repair time, and receiver feedback report time from 1s to get remaining unicast airtime fraction uc. Multiply uc by the Renewal-Reward aggregated-frame payload rate (counting full frame air-time on every failed retry across stages $r = 0 \dots 5$ with contention windows 15, 31, 63, 127, 255, 511).
+Switch Rule-Count & Paper 2 Joint (Speed, FEC) Optimiser (tcam_and_joint_mcs.m): Code the binary Hamming-weight (popcount) rule counter for aligned UDP ports, and code Paper 2's 8-speed lookup loop (HT-MCS 0 to 7, 6.5 to 65 Mbps) using the power-law burst-duration predictor to verify the airtime minimum for any spatial mix of receivers.
+Level 2: NS-3 Discrete-Event Simulation
+Environment Setup: Compile a clean ns-3.4x tree with the ofswitch13 (bofuss OpenFlow 1.3 switch) module enabled and SpectrumWifiPhy configured on 5 GHz Channel 56 (5280 MHz, 20 MHz width, TableBasedErrorRateModel).
+Multicast Queue Alignment Check: Before building the full topology, run a 2-node Wi-Fi sanity check comparing MATLAB's Mode A / Mode B multicast airtime against NS-3 PCAP traces. By default, NS-3 puts UDP multicast in best-effort AC_BE with TxopLimit = 0 (matching Mode B). If you want NS-3 to mirror Mode A (SIFS-spaced bursts), assign multicast packets a QoS tag mapped to AC_VI with a non-zero TxopLimit so both simulator and hardware burst identically.
+Memoryless Noise Source in NS-3: Attach an ns3::WaveformGenerator on a dedicated interferer Node feeding the same MultiModelSpectrumChannel. Drive its Start() and Stop() methods via Simulator::Schedule drawing waiting times from ns3::ExponentialRandomVariable with means Ton and Toff. Position or attenuate the interferer relative to the APs to test both CCA=0 and CCA=1.
+Application & Controller Modules in C++:
+Write a lightweight RaptorQStreamSender application emitting Kpkt=35 video packets (1328 B) and R=100 repair packets (1334 B, source ports 49152–49251) every 200 ms, stamped with a 12-byte custom header (window_id, pkt_seq, is_repair).
+Write RaptorQClientApp on each STA tracking received packet counts per window_id, evaluating RFC 6330 decoding success via a uniform [0,1) draw against 10-2(+1), tracking the 75th-percentile clean-packet SNR from MonitorSnifferRx, and sending a 275 B UDP report every 10 s (plus IGMP-equivalent join/leave messages when testing SAFEC).
+Subclass OFSwitch13Controller to implement the pluggable decision policies (Static, SAFEC, MuDRA, ERED-FEC, Open-Loop ECDF, Dual-Loop Conformal/Utility, and Paper 2's SM-SDN@Play, DEWRiM, and Joint MCS + FEC).
+Topology Scripts (paper1-wired-sdn.cc and paper2-sdn-ap.cc):
+Paper 1: Multi-switch OFSwitch13Device core topology (e.g., 4–7 switches in a tiered tree/mesh) connected via CsmaNetDevice links to 3 plain ApWifiNetDevice cells (HtMcs2 locked) + 1 co-channel saturated unicast OnOffApplication (1470 B UDP packets, 11-frame A-MPDU cap) + 50–150 UEs placed across radial distance rings.
+Paper 2: Replace the core switches with non-SDN BridgeNetDevice switches; place OFSwitch13Device inside each AP node bridged via VirtualNetDevice and the DSCP-stripping callback to SdnApWifiManager (GetGroupcastTxVector per-group HT-MCS lookup).
+Level 3: Conducted Coaxial RF Bench and Raspberry Pi 3B+ Setup
+Prepare the Pi 3B+ Clients (12–16 Multicast UEs + 1 Unicast UE): Flash clean Raspberry Pi OS Lite images onto the SD cards. Append dtoverlay=disable-wifi and dtoverlay=disable-bt to /boot/firmware/config.txt so the unshielded onboard Broadcom radio stays powered off. Plug one 1x1 dual-band mt76x0u USB Wi-Fi adaptor (Alfa AWUS036ACHM) into each Pi and screw an RP-SMA-to-SMA adaptor onto its aerial port. Use the wired Ethernet ports on a separate 192.168.10.x management switch solely for SSH orchestration (ansible or pssh), routing all experiment data and feedback reports strictly over Wi-Fi.
+Shield the Access Points: Place AP1 (multicast) and AP2 (co-channel unicast) inside die-cast aluminium enclosures fitted with SMA bulkhead pass-throughs and filtered DC power leads. On both APs, cap MIMO Chains 1 and 2 directly inside the box with 50 Ω 1 W terminations (ANNE-50+) and feed Chain 0 through a 15 dB inline pad out of the bulkhead.
+Assemble the Dual-Tree Coaxial Matrix:
+Combine AP1 and AP2 through 2-way splitter S1 into 2-way splitter S2.
+Connect S2 Leg 1 through 40 dB of fixed pads directly to the dedicated unicast test receiver (UE_uc).
+Connect S2 Leg 2 through a 10 dB trunk pad into 4-way signal splitter S_sig, feeding per-tier signal pads (20 dB, 30 dB, 40 dB, 48 dB) into the OUT ports of directional couplers DC_1–DC_4.
+Connect the SDR transmit port into 4-way interference splitter S_int, feeding per-tier interference pads (e.g., 50 Ω cap on Tier 1; 26 dB, 20 dB, 10 dB on Tiers 2–4) into the CPL (coupled) ports of DC_1–DC_4.
+Connect the IN ports of DC_1–DC_4 to the four 4-way UE splitters (S_UE,1–S_UE,4), cabling out to the USB Wi-Fi adaptors and capping any unused splitter ports with 50 Ω terminations.
+One-Time Crosstalk & Calibration Check: Before running video tests, disconnect the 10 dB trunk pad (capping both open ends with 50 Ω loads) while AP1 transmits beacons; verify via iw dev wlan0 link on the Pis that no stray over-the-air signal leaks into the USB adaptors above -92 dBm. Reconnect the trunk and record each tier's exact clean SNR (k(0)) and interference-on SINR (k(int)) so MATLAB uses your measured bench link budget.
+Level 4: SDR Random-Burst Noise Generator and Collision Verification
+Continuous C++ UHD Noise Streamer (sdr_ctmc_jammer.cpp): On a Linux PC connected to a 5 GHz-capable SDR (such as an Ettus USRP B210 or B205mini), write a ~120-line C++ UHD program tuned to 5280 MHz (Channel 56) at a 25 MS/s sample rate (20 MHz digital low-pass filter so out-of-band energy matches a single Wi-Fi channel):
+Maintain a two-state machine (STATE_OFF, STATE_ON). Whenever entering a state, draw its holding duration in samples from std::exponential_distribution<double> using Toff=(1-dint)Tcyc and Ton=dintTcyc (e.g., Tcyc=10ms, sweeping $d_{\text{int}} \in \{0, 0.1, 0.2, \dots, 0.7\}$).
+During STATE_ON, fill the UHD TX buffer with pre-generated complex Gaussian noise samples (std::normal_distribution); during STATE_OFF, fill the TX buffer with exact digital zeros (0.0f + 0.0fj) while keeping the continuous TX streamer running so the RF front-end does not click or drop USB packets.
+Log every OFF → ON and ON → OFF transition timestamp (using CLOCK_MONOTONIC synchronised via PTP/chrony on the host) to a binary trace file.
+Lightweight Preamble & Collision Inspector (Replacing Full SDR Wi-Fi Decoding):
+Attach a temporary 2-way splitter onto one Tier-3 UE port feeding a spare Linux Wi-Fi card placed in monitor mode with bad-FCS frame retention enabled (iw dev mon0 set monitor fcsfail control).
+Capture a 30-second trace with tcpdump -i mon0 -j adapter_unsynced --time-stamp-precision=nano -w trace.pcap while the SDR runs at d_int = 0.3.
+Run a 40-line Python script aligning the SDR's ON/OFF intervals against the PCAP radiotap timestamps: frames completely missed during an ON window confirm preamble erasure; frames captured with FCS_FAIL straddling an OFF → ON edge confirm mid-payload collision; and checking AP1's inter-beacon intervals confirms zero CCA deferral (CCA=0) in hidden-node wiring versus stretched inter-packet gaps (CCA=1) when the SDR is patched upstream of S2.
+Level 5: From-Scratch Production Software Stack
+Head-End Streamer & Integrated Port Labeller (stream_sender.cpp): Instead of chaining a proprietary video box into a separate Python packet-splitting script, write one clean multi-threaded C++ sender reading an MPEG-TS video file (or live UDP MPEG-TS pipe at 1.5–1.8 Mbps), grouping Kpkt=35 packets (7 × 188 B TS packets per UDP datagram) per 200 ms block, encoding R=100 repair packets via libRaptorQ (RFC 6330), and transmitting video to 239.10.i.0:5000 and repair layer $n \in \{1 \dots 100\}$ from aligned UDP source port 49152 + n - 1 (0xC000 base) to 239.10.i.1:5001.
+UE Receiver & Telemetry Agent (ue_client.cpp / Python wrapper): Runs headless on each Pi 3B+. Joins the target stream's video and FEC multicast groups on a wildcard source-port socket, counts missing systematic sequence numbers per 200 ms block (pre_fec_loss), runs libRaptorQ block recovery to record unrecovered blocks (post_fec_loss), queries clean-frame signal strength (nl80211 NL80211_STA_INFO_SIGNAL / iw), and sends a 275 B UDP/HTTP status packet every 10 s to the logging server.
+Modular OpenFlow 1.3 Controller (sdn_fec_controller.py on os-ken / Ryu):
+Topology & Tree Engine (Paper 1): Uses LLDP discovery and networkx shortest-path trees to find downstream maximum required layers ki(v,t), compiles any threshold [49152,49152+k-1] into $\operatorname{popcount}(k)$ bitwise masked OpenFlow 1.3 OFPFlowMod rules (eth_type=0x0800, ip_proto=17, ipv4_dst=239.10.i.1, udp_src=(val, mask)), and installs one low-priority drop rule at the ingress switch.
+Edge SDN-AP & Live Speed Engine (Paper 2): Connects over an unmanaged L2 switch to the inline Raspberry Pi 4B Open vSwitch bridge (or single-box Linux mt76 OpenWrt/Ubuntu SDN-AP). Installs the 9 port-masked FEC rules per stream locally on the SDN-AP and actuates the optimal multicast PHY speed mj*(t) (via persistent local RPC socket issuing wl -i wl1 5g_mrate on the Netgear R7000 for coupled per-BSS speed, or nl80211 / Virtual-AP mapping on mt76 for per-stream speed).
+Level 6: Experimental Execution and Statistical Rigour
+Run every steady-state configuration across at least 5 independent 180-second trials (discarding the first 30 seconds of ECDF warm-up), recording the mean and 95% confidence intervals for pre-FEC loss, post-FEC block decoding rate, co-channel iPerf3 unicast UDP goodput, and switch flow-table rule count.
+Run step-response transient trials (e.g., jumping interference duty cycle dint from 0.05 to 0.45 at t=60s and back to 0.05 at t=180s) to capture time-series adaptation lag against MuDRA and SAFEC.
+3. Literature Sources for Your Two Journal Reviews
+Organise the Related Work sections around six groups so reviewers in networking, wireless communications, and broadcasting see where existing methods stop:
+Group 1: Standards, RaptorQ Coding, and Wireless Multicast Surveys
+Luby, M., Shokrollahi, A., Watson, M., Stockhammer, T., & Minder, L. (2011). RaptorQ Forward Error Correction Scheme for Object Delivery (IETF RFC 6330). — Grounds Equation (3) (10-2(+1) symbol-overhead failure law).
+Kreutz, D., Ramos, F. M. V., Veríssimo, P. E., Rothenberg, C. E., Azodolmolky, S., & Uhlig, S. (2015). Software-Defined Networking: A Comprehensive Survey. Proceedings of the IEEE, 103(1), 14–76. — Core SDN control/data-plane separation reference.
+Vella, J.-M., & Zammit, S. (2013). A Survey of Multicasting over Wireless Access Networks. IEEE Communications Surveys & Tutorials, 15(2), 718–753. — Taxonomises MAC vs application-layer wireless multicast error recovery.
+Mozaffariahrar, E., Theoleyre, F., & Menth, M. (2022). A Survey of Wi-Fi 6: Technologies, Advances, and Challenges. Future Internet, 14(10), 293. — Highlights ongoing lack of native scalable multicast ARQ/FEC in commodity Wi-Fi deployments.
+Imran, M. A., Zennaro, M., Popoola, O. R., et al. (2024). Exploring the Boundaries of Connected Systems: Communications for Hard-to-Reach Areas and Extreme Conditions. Proceedings of the IEEE, 112(7), 912–945. — Recent motivation for fountain-coded resilient delivery over impaired wireless links.
+Group 2: SDN-Controlled Wi-Fi Multicasting (Uncoded Rate & Groupcast Control)
+Coronado, E., Riggio, R., Villalón, J., & Garrido, A. (2017). SDN@Play: A Multicast Rate Adaptation Mechanism for IEEE 802.11 WLANs. Proc. IEEE CCNC, 700–703. — Introduces periodic unicast Direct Multicast Service (DMS) probing for single-group Wi-Fi multicast speed selection.
+Coronado, E., Riggio, R., Villalón, J., & Garrido, A. (2018). Efficient Real-Time Content Distribution for Multiple Multicast Groups in SDN-Based WLANs (SM-SDN@Play). IEEE Transactions on Network and Service Management, 15(1), 430–443. — Primary SDN Wi-Fi multicast competitor (especially for Paper 2): adapts multicast PHY MCS via staggered DMS unicast bursts without FEC, incurring O(NUE) probing overhead and unrecovered burst losses.
+Coronado, E., Garriga, E. T., Villalón, J., Garrido, A., Goratti, L., & Riggio, R. (2019). SDN@Play: Software-Defined Multicasting in Enterprise WLANs. IEEE Communications Magazine, 57(7), 85–91. — Enterprise WLAN SDN multicast overview.
+Yan, M., Casey, J., Shome, P., Sprintson, A., & Sutton, A. (2015). ÆtherFlow: Principled Wireless Support in SDN. Proc. IEEE ICNP, 232–243. — OpenFlow wireless AP abstraction contrast for Paper 2.
+Group 3: Layered & Staggered Multicast FEC and Queue-Throttled WLAN FEC (Non-SDN)
+Wu, M., Makharia, S., Liu, H., Li, D., & Mathur, S. (2009). IPTV Multicast Over Wireless LAN Using Merged Hybrid ARQ With Staggered Adaptive FEC (SAFEC/MHARQ). IEEE Transactions on Broadcasting, 55(2), 363–374. — Primary layered-FEC competitor for Paper 1: splits FEC across IP multicast groups via client IGMP joins, collapsing to the single worst outlier UE on an AP.
+Lin, C.-H., Shieh, C.-K., Ke, C.-H., Chilamkurti, N. K., & Hwang, W.-S. (2008). An Adaptive Cross-Layer Mapping Algorithm for MPEG-4 Video Transmission over IEEE 802.11e WLAN (RED-FEC). IEEE Transactions on Broadcasting / Telecommunication Systems; and Lin, C.-H., Shieh, C.-K., & Hwang, W.-S. (2013). An AP-Based Adaptive FEC Mechanism for Video Streaming Over Wireless LANs (ERED-FEC). IEEE Transactions on Multimedia, 15(7), 1629–1642. — Competing load-throttled baseline: throttles AP repair packets when wireless queue load rises, misfiring under saturated co-channel unicast competition.
+Bouras, C., Kanakis, N., Kokkinos, V., & Papazois, A. (2012). Evaluating RaptorQ FEC over 3GPP Multicast Services. Proc. IEEE IWCMC, 257–262. — Static cellular AL-FEC RaptorQ reference.
+Group 4: Cross-Layer Wireless Multicast Rate, Outlier Filtering, and SDN-AP Fountain Streaming
+Gupta, A., & Mohapatra, P. / Sheth, A. et al. (2016/2018): AMuSe: Empowering Panoramic & Dense Wi-Fi Video Multicast (IEEE/ACM Transactions on Networking, 2016) and MuDRA: Multicast Dynamic Rate Adaptation in Dense 802.11 WLANs (IEEE Transactions on Wireless Communications, 2018). — Primary 95%-outlier-filtering competitor for Paper 1: uses windowed abnormal/marginal node counts and slow AIMD stepping rather than direct Binomial RaptorQ / utility sizing.
+Geithner, T., Sivrikaya, F., & Albayrak, S. (2022). DEWRiM: Dynamic Link Rate Selection and Packet-Level Error Correction for Wi-Fi Multicast. IEEE Open Journal of the Communications Society, 3, 1184–1201. — Primary joint (MCS, FEC) competitor for Paper 2: integrates sliding-window FEC directly inside a modified 802.11 MAC layer for all receivers without SDN control or -quantile outlier filtering.
+Noh, H., Park, G. S., Go, Y., Shin, S. H., Jang, Y., & Song, H. (2023). Energy-Efficient HTTP Adaptive Streaming System Over SDN-Enabled Wi-Fi APs. IEEE Access, 11, 108914–108928. — Contrasts SDN-AP fountain-coded unicast multi-dongle DASH streaming against true single-radio 802.11 multicast.
+Group 5: SDN Video Layer Pruning and Programmable Data-Plane Erasure Coding
+Xue, N., Chen, X., Gong, L., Li, S., Hu, D., & Zhu, Z. (2015). Demonstration of OpenFlow-Controlled Network Orchestration for Adaptive SVC Video Manycast. IEEE Transactions on Multimedia, 17(9), 1617–1629; and Shen, S.-H. (2019). Efficient SVC Multicast Streaming for Video Conferencing With SDN Control. IEEE Transactions on Network and Service Management, 16(2), 403–416. — Contrasts dropping Scalable Video Coding (SVC) visual quality layers on congested wired links against dropping rateless RaptorQ parity layers to reclaim wireless airtime at full video quality.
+Erfanian, A., Tashtarian, F., Zabrovskiy, A., Timmerer, C., & Hellwagner, H. (2021). OSCAR: On Optimizing Resource Utilization in Live Video Streaming. IEEE Transactions on Network and Service Management, 18(1), 552–569. — Contrasts heavy in-network VNF video transcoding against lightweight OpenFlow port-mask filtering.
+Hauser, F., Häberle, M., Merling, D., Lindner, S., Gunkel, M., Menth, M., et al. (2023). A Survey on Data Plane Programming With P4: Fundamentals, Advances, and Applied Research. Journal of Network and Computer Applications, 212, 103561; and Navarre, L., Michel, F., & Barbette, T. (2024). A High-Speed Robust Tunnel Using Forward Erasure Correction in Segment Routing (HIRT). Proc. IEEE ICNP, 1–12. — Contrasts switch-internal P4/SRv6 packet encoding against endpoint RaptorQ + commodity OpenFlow 1.3 port matching.
+Group 6: IEEE 802.11 Contention Modelling and Distribution-Free Link Adaptation
+Bianchi, G. (2000). Performance Analysis of the IEEE 802.11 Distributed Coordination Function. IEEE Journal on Selected Areas in Communications, 18(3), 535–547; and Bianchi, G., Di Stefano, A., Giaconia, C., Scalia, L., Terrazzino, G., & Tinnirello, I. (2007). Experimental Assessment of the Backoff Behavior of Commercial IEEE 802.11b Network Cards. Proc. IEEE INFOCOM, 1181–1189. — Grounds your Renewal-Reward unicast binary exponential backoff model.
+Gibbs, I., & Candès, E. (2021). Adaptive Conformal Inference Under Distribution Shift. Advances in Neural Information Processing Systems (NeurIPS), 34, 1660–1672. — Theoretical regret bound for your optional dual-loop post-FEC outer offset controller under non-stationary bursty wireless losses.
+4. Paper 1 Structure: Headings and Complete Deliverable Placeholders
+Working Title: Reclaiming Co-Channel Unicast Capacity via Upstream-Pruned SDN Multicast RaptorQ Layering Over Commodity IEEE 802.11 Access Networks
+Target Venues: IEEE Transactions on Network and Service Management or IEEE Transactions on Broadcasting
+I. INTRODUCTION
+I-A. Motivation: Co-Channel Airtime Contention in High-Density Wireless Multicast
+I-B. Limitations of Static AL-FEC and Receiver-Driven IGMP Layering
+I-C. Summary of Contributions and Paper Organisation
+[PLACEHOLDER - DIAGRAM 1 (Conceptual Comparison): Side-by-side architectural contrast of (a) Legacy static multicast flooding, (b) Receiver-driven IGMP staggered FEC (SAFEC) where one cell-edge outlier forces full FEC airtime across the AP, and (c) Proposed Wired-SDN upstream-pruned cumulative RaptorQ layering over unmodified non-SDN APs.]
+II. RELATED WORK
+II-A. Wireless Multicast Error Recovery and Staggered AL-FEC
+II-B. SDN-Assisted WLAN Multicast and Video Layer Filtering
+II-C. Comparative Gap Analysis
+[PLACEHOLDER - TABLE I (Literature Taxonomy): Structured feature comparison across SAFEC, ERED-FEC, MuDRA, SM-SDN@Play, OpenFlow SVC, P4/SRv6 in-network FEC, and Proposed Wired-SDN System across 7 columns: Control Plane, Unmodified AP/STA Compatibility, Lossless Video Preservation, Outlier Immunity, Upstream Core Pruning, Switch Memory Scaling, and Co-Channel Unicast Airtime Modelling.]
+III. SYSTEM ARCHITECTURE AND WIRED-SDN MULTICAST FEC FORMULATION
+III-A. Directed Wired-SDN Graph and Unmodified Edge AP Topology
+[PLACEHOLDER - TABLE II (Notation Table): Two-column summary of ~25 primary mathematical symbols covering graph sets, RaptorQ block parameters, layer sets, interference variables, and 802.11 airtime fractions.]
+[PLACEHOLDER - DIAGRAM 2 (End-to-End Wired-SDN System Architecture): Block diagram showing Head-End Media/RaptorQ Encoder, Power-of-Two Aligned UDP Source-Port Labeller, OpenFlow 1.3 Switching Fabric with Upstream Pruning and Optional Egress Header Rewrite, Unmodified Non-SDN 802.11 APs, UE Decoders, Telemetry Database, and Asynchronous SDN Control Loop.]
+III-B. Packetised Systematic RaptorQ Sizing Under Binomial Tail Dispersion
+[PLACEHOLDER - PROPOSITION 1: Closed-Form Gaussian-Quantile Repair Packet Bound (\tilde{r}_i(l)) compensating for G-symbols-per-packet grouping and finite-window Binomial variance.]
+III-C. Cumulative Port-Aligned Layering and Dual-Loop / ECDF Layer Selection
+[PLACEHOLDER - ALGORITHM 1 (Pseudocode Block): Asynchronous Spatio-Temporal UE Telemetry Processing, Dual-Loop Post-FEC Conformal / Utility (and Open-Loop ECDF) Layer Selection, and Post-Order Multicast Tree Flow-Rule Compilation.]
+III-D. Upstream Multicast Tree Pruning and Bitwise Port-Mask TCAM Compression
+[PLACEHOLDER - PROPOSITION 2: Logarithmic O(\log_2 L_{\max}) OpenFlow 1.3 Flow-Table Compression Bound via Dyadic Range-to-Prefix Decomposition and Power-of-Two Base-Port Alignment (\operatorname{popcount}(\kappa_d)).]
+[PLACEHOLDER - DIAGRAM 3 (Bitwise Port-Mask Illustration): Visual binary-tree diagram showing how an aligned port range [49152, 49152 + 21 - 1] collapses from 21 exact OpenFlow 1.0 rules into 3 ternary masked OpenFlow 1.3 rules (popcount(21) = 3) plus 1 ingress wildcard drop rule.]
+IV. STOCHASTIC INTERFERENCE AND CO-CHANNEL UNICAST GOODPUT MODEL
+IV-A. Continuous-Time Markovian Interference Overlap Across CCA Regimes
+[PLACEHOLDER - LEMMA 1: Unified Frame-Interference Overlap Probability P_{\text{ov}}(\tau) covering Hidden-Node (\chi_{\text{CCA}}=0) and Carrier-Sensed (\chi_{\text{CCA}}=1) Regimes without Harmonic Beacon Phase-Locking.]
+IV-B. Zero-Calibration IEEE 802.11 Channel Airtime Budget
+IV-C. Renewal-Reward Co-Channel Unicast A-MPDU Goodput
+[PLACEHOLDER - PROPOSITION 3: Singularity-Free Renewal-Reward Unicast A-MPDU Goodput Rate R_{\text{eff}}^{\text{uc}} accounting for RTS/CTS Handshake Aborts, Per-Subframe CRC Survival, and Multi-Stage Exponential Backoff Retransmission Airtime.]
+IV-D. Multi-Stream Unicast Airtime Reclamation and Linear Scaling Law
+[PLACEHOLDER - COROLLARY 1: Linear and Affine Multi-Stream Unicast Goodput Reclamation Law (\Delta BW_{\text{uc}}(S, l_{\gamma})) weighted by Effective Unicast Protocol Efficiency \eta_{\text{uc}}.]
+V. SIMULATION AND CONDUCTED HARDWARE TESTBED DESIGN
+V-A. NS-3 OpenFlow 1.3 and SpectrumWifiPhy Multi-Cell Simulation Setup
+[PLACEHOLDER - TABLE III (System & Protocol Parameters): Complete parameter table listing 802.11n 5 GHz timings, RaptorQ block constants (T_w=200 ms, K_{\text{pkt}}=35, G=7), reporting cadence, and NS-3 / Hardware topology settings.]
+V-B. Conducted 4-Tier Coaxial RF Matrix and Memoryless SDR Interferer
+[PLACEHOLDER - DIAGRAM 4 (Conducted Coaxial RF Bench Schematic & Photo): Full RF wiring diagram (and inset lab photograph) showing shielded AP1/AP2 enclosures, 2-way/4-way splitters, stepped per-tier fixed attenuators, reverse-oriented directional couplers, 4-tier USB-connectorised Pi 3B+ cohorts, clean unicast reference branch, UHD SDR exponential noise streamer, and monitor-mode collision tap.]
+[PLACEHOLDER - TABLE IV (Verified 5.5 GHz Coaxial Link Budget): Measured signal power, clean SNR \Gamma_k^{(0)}, burst interference power, burst SINR \Gamma_k^{(\text{int})}, and reverse AP isolation across Tiers 1–4 and UE_uc.]
+V-C. Preamble vs. Payload Collision Verification and Competing Baselines
+[PLACEHOLDER - GRAPH 1 (RF Timing & Collision Verification Plot): Dual-panel microsecond timeline aligning SDR ON/OFF gate logs with monitor-mode radiotap captures, demonstrating (top) zero AP beacon deferral + mid-frame FCS errors in Hidden-Node wiring (\chi_{\text{CCA}}=0) vs. (bottom) AP medium deferral in Carrier-Sensed wiring (\chi_{\text{CCA}}=1).]
+VI. PERFORMANCE EVALUATION AND DISCUSSION
+VI-A. Analytical Model Validation Against NS-3 and Conducted Hardware
+[PLACEHOLDER - GRAPH 2 (Model Fidelity — Unicast Goodput vs. Interference Duty Cycle): Mean co-channel unicast goodput (Mbps, with 95% confidence bars) vs. d_{\text{int}} \in [0, 0.7] overlaying MATLAB analytical curves, NS-3 simulation, and conducted hardware measurements for both \chi_{\text{CCA}}=0 and \chi_{\text{CCA}}=1 with C_{\text{cal}}=0.]
+[PLACEHOLDER - GRAPH 3 (Binomial Tail vs. Naive Mean-Loss RaptorQ Sizing): Post-FEC block decoding failure rate (log scale) vs. channel packet loss comparing exact Binomial-tail sizing Eq. (5), closed-form Gaussian bound Eq. (6), and naive mean-rate sizing (E=2), confirming elimination of the ~28% finite-window failure rate.]
+VI-B. Spatial Outlier Immunity and Benchmarking Against Competing Selectors
+[PLACEHOLDER - GRAPH 4 (Outlier Fraction Sweep in NS-3 & 4-Tier Hardware): Reclaimed unicast goodput (Mbps) and 95th-percentile post-FEC video delivery (%) vs. fraction of cell-edge outlier UEs (0% to 20%), comparing Static 40%, SAFEC (IGMP union), ERED-FEC, MuDRA, Open-Loop ECDF, and Proposed Dual-Loop Controller.]
+[PLACEHOLDER - GRAPH 5 (Real-World Multi-AP Spatial Dispersion Case Study): Trace-driven replay using the 3-AP University lecture theatre dataset (~120 sessions), plotting per-AP required FEC layers over time and cumulative wired + wireless bandwidth saved relative to global static provisioning and SAFEC.]
+VI-C. Transient Step-Response Under Non-Stationary Interference
+[PLACEHOLDER - GRAPH 6 (Time-Series Step Response): 240-second timeline showing interference duty cycle stepping 0.05 \to 0.45 \to 0.05, plotting active FEC layer k(t), instantaneous post-FEC video outage spikes, and co-channel unicast throughput recovery speed for Proposed Controller vs. MuDRA and SAFEC.]
+VI-D. Multi-Stream Scalability and Wired Switch TCAM Efficiency
+[PLACEHOLDER - GRAPH 7 (Multi-Stream Linear Unicast Reclamation): Absolute and percentage unicast goodput gain vs. number of concurrent multicast video streams (S = 1 to 6) across three interference duty cycles, overlaying Corollary 1 linear predictions with NS-3 measurements.]
+[PLACEHOLDER - GRAPH 8 (Wired Data-Plane Overhead — Core Bandwidth & TCAM Rules): Dual-plot showing (a) core inter-switch multicast traffic saved by upstream tree pruning vs. edge-only dropping, and (b) switch flow-table entries vs. FEC layer granularity L_{\max} \in [10, 128] comparing OpenFlow 1.0 exact rules against Proposition 2 aligned bitwise port masks.]
+VII. CONCLUSION
+APPENDICES
+Appendix A: Proof of Proposition 1 (Closed-Form Gaussian-Quantile Repair Bound)
+[PLACEHOLDER - PROOF A: Quadratic substitution u = \sqrt{N_{\text{pkt}}}, discriminant positivity, and positive root derivation for Eq. (6).]
+Appendix B: Proof of Proposition 2 (Bitwise Port-Mask Rule Compression)
+[PLACEHOLDER - PROOF B: Minimal dyadic interval cover proof for arbitrary base ports (2\lfloor\log_2 L_{\max}\rfloor + 2) and binary Hamming-weight proof (\operatorname{popcount}(\kappa_d)) for aligned base ports.]
+Appendix C: Exact IEEE 802.11 OFDM and A-MPDU Framing Subroutines
+[PLACEHOLDER - DERIVATION C: Symbol-ceiling equations for legacy OFDM control frames, HT-Mixed PPDUs, and padded B-subframe A-MPDU aggregation.]
+Appendix D: Proof of Lemma 1 (Unified Interference Overlap Probability)
+[PLACEHOLDER - PROOF D: Alternating renewal process stationary conditioned/unconditioned exponential residual idle-time proof across \chi_{\text{CCA}} \in \{0,1\}.]
+Appendix E: Proof of Proposition 3 (Renewal-Reward Unicast A-MPDU Goodput)
+[PLACEHOLDER - PROOF E: Renewal cycle duration expectation, linearity-of-expectation proof of intra-A-MPDU correlation invariance, and geometric series cancellation.]
+5. Paper 2 Structure: Headings and Complete Deliverable Placeholders
+Working Title: Cross-Layer Joint Multicast Rate and RaptorQ FEC Optimisation on Edge SDN-Enabled Wi-Fi Access Points Over Unmanaged Legacy Networks
+Target Venues: IEEE Transactions on Wireless Communications or IEEE Transactions on Broadcasting / IEEE TNSM
+I. INTRODUCTION
+I-A. Deployment Barrier of Core SDN Replacements and the Fixed-MCS Airtime Floor
+I-B. Why Uncoded Rate Adaptation and FEC-Only Adaptation Each Fall Short
+I-C. Explicit Distinction from Prior Wired-SDN Work and Summary of Contributions
+[PLACEHOLDER - DIAGRAM 1 (Airtime Floor & Burst-Shrinkage Concept): Timeline diagram illustrating a 200 ms window on an unmanaged L2 network feeding an Edge SDN-AP: (a) Static MCS 2 + 40% FEC (~22.0% airtime), (b) FEC-Only SDN-AP locked at MCS 2 (~11.3% hard airtime floor even at zero loss), (c) Uncoded high-MCS multicast suffering burst collisions, and (d) Joint (MCS + FEC) SDN-AP shortening packet duration to dodge burst edges while repairing residual losses (~6.3% airtime).]
+II. RELATED WORK
+II-A. Programmable Wireless Data Planes and Edge SDN-Enabled Access Points
+II-B. Wi-Fi Multicast Rate Adaptation (SDN@Play, 802.11aa GATS) vs. Cross-Layer MAC FEC (DEWRiM)
+II-C. Positioning Against Existing Edge and Cross-Layer Frameworks
+[PLACEHOLDER - TABLE I (Edge & Cross-Layer Comparison Table): Contrasting Legacy L2 + Plain AP, Wired-SDN + Plain AP (Paper 1), SM-SDN@Play, DEWRiM, Multi-AP Unicast Fountain DASH (Noh et al.), FEC-Only SDN-AP, and Proposed Joint (MCS + FEC) SDN-AP across Legacy Core Compatibility, Unmodified STA Support, PHY Rate Agility, AL-FEC Resilience, Per-Stream vs. Per-BSS Granularity, and DMS Probing Overhead.]
+III. EDGE SDN-AP ARCHITECTURE AND DATA-PLANE DESIGN
+III-A. Unmanaged Layer-2 Distribution Core and Edge OpenFlow 1.3 Datapath
+[PLACEHOLDER - DIAGRAM 2 (Edge SDN-AP System & Internal Node Architecture): Detailed architecture showing Head-End Streamer + Unmanaged Legacy L2 Switch flooding layers to Edge SDN-APs, contrasting (inset A) Integrated Single-Node SDN-AP (OpenFlow 1.3 Set-Field DSCP tagger -> Radio Shim -> Per-Group HT-MCS TX Vector) and (inset B) Two-Box Commercial Inline SDN-AP (Pi 4B OVS Port Filter + Local RPC Per-BSS Multicast Rate Actuator).]
+III-B. Wired LAN Flood vs. Edge Flow-Table Compression Trade-Off
+[PLACEHOLDER - PROPOSITION 1: Constant-Bounded Per-Stream Edge Flow-Table State (r_j(t) \le 1 + 2|\mathcal{S}\setminus\mathcal{S}_j| + \sum (2 + \operatorname{popcount}(k_{i,j})) \le 9 rules per active stream for 100 layers) on Single-Radio-Port SDN-APs.]
+III-C. Coupled Per-BSS Multicast MCS vs. Decoupled Per-Stream Multicast MCS
+IV. CROSS-LAYER JOINT (MCS, FEC) OPTIMISATION AND COUNTERFACTUAL LOSS PREDICTION
+IV-A. Opposing Physical Effects of Multicast MCS: SNR Waterfall vs. Temporal Burst Shrinkage
+[PLACEHOLDER - TABLE II (Paper 2 Mathematical Notation): Summary of cross-layer variables including candidate MCS set \mathcal{M}_{\text{mcs}}, duration-dependent overlap P_{\text{ov}}(\tau(m)), clean SNR \hat{\Gamma}_u^{(0)}, counterfactual predictor \hat{l}_u(m;t), and conformal offset \Delta r_{i,j}(t).]
+[PLACEHOLDER - LEMMA 1 (Temporal Vulnerability Shrinkage Condition): Analytical condition under which raising multicast MCS m_1 \to m_2 simultaneously lowers pre-FEC packet erasure rate l_u(m) and reduces total wireless stream airtime.]
+IV-B. Self-Calibrating Counterfactual Erasure Prediction Without Interference Timing Knowledge
+[PLACEHOLDER - PROPOSITION 2 (Calibration-Free Counterfactual Erasure Predictor): Algebraic cancellation of unknown mean idle gap \bar{T}_{\text{off}} across candidate rates m \in \mathcal{M}_{\text{mcs}} using active-rate empirical loss \hat{l}_u(m_{\text{curr}};t) and UE clean-frame SNR telemetry \hat{\Gamma}_u^{(0)}(t).]
+IV-C. Dual-Loop Conformal Post-FEC Calibration and Lagrangian Airtime–QoE Utility Selection
+[PLACEHOLDER - PROPOSITION 3 (Bounded Long-Run Post-FEC Outage Regret): Finite-time O(1/(\eta T)) post-FEC coverage bound of the outer conformal repair-packet offset \Delta r_{i,j}(t) under non-i.i.d. bursty wireless erasures.]
+[PLACEHOLDER - ALGORITHM 1 (Pseudocode Block): Real-Time Edge SDN-AP Control Loop executing Outer-Loop Post-FEC Offset Update, Counterfactual Loss Prediction across \mathcal{M}_{\text{mcs}}, Coupled Per-BSS vs. Decoupled Per-Stream 2D (MCS, FEC) Airtime Minimisation with Hysteresis \delta_{\text{hyst}}, and OpenFlow 1.3 / Radio Rate Actuation.]
+V. NS-3 INTEGRATED SDN-AP AND CONDUCTED HARDWARE IMPLEMENTATION
+V-A. NS-3 Single-Node SDN-AP Implementation (VirtualNetDevice Shim and SdnApWifiManager)
+[PLACEHOLDER - DIAGRAM 3 (NS-3 Packet & Control Walkthrough): Internal NS-3 software flow showing CsmaNetDevice Port 1 -> OFSwitch13Device (port-mask filter + ip_dscp MCS stamp) -> VirtualNetDevice Port 2 Shim -> SdnApWifiManager::GetGroupcastTxVector -> SpectrumWifiPhy.]
+V-B. Conducted Coaxial Hardware Testbed Over Unmanaged Layer-2 Switching
+[PLACEHOLDER - TABLE III (Experimental Test Matrix & Link-to-System MCS Thresholds): Table of HT-MCS 0–7 PHY rates, MPDU durations, clean SNR demodulation thresholds, hysteresis settings, and 4-tier UE SNR allocations for Suite A (Homogeneous/Near-AP), Suite B (4-Tier Heterogeneous Single-Stream), and Suite C (2-Stream Asymmetric Audience).]
+VI. EXPERIMENTAL AND SIMULATION RESULTS
+VI-A. Counterfactual Loss Predictor Accuracy and Joint Airtime Surface Validation
+[PLACEHOLDER - GRAPH 1 (2D Airtime Surface & Trajectory Plot): Heatmap / contour plot of multicast stream airtime \rho_{\text{mc}}(m, k) across HT-MCS 0–7 and FEC layers 0–60 at three interference duty cycles, overlaying MATLAB optimal operating points against NS-3 and conducted hardware selections.]
+[PLACEHOLDER - GRAPH 2 (Counterfactual Predictor Accuracy): Predicted vs. ground-truth measured pre-FEC packet loss across untested MCS indices m \in \{0 \dots 7\} when operating at m_{\text{curr}} = 2 and m_{\text{curr}} = 5 across Tiers 1–4.]
+VI-B. Breaking the Fixed-MCS Airtime Floor: Unicast Goodput Reclamation
+[PLACEHOLDER - GRAPH 3 (Single-Stream Co-Channel Unicast Goodput vs. Interference Duty Cycle): Achieved co-channel unicast goodput (Mbps) and 95th-percentile post-FEC video delivery (%) vs. d_{\text{int}} \in [0, 0.7] in NS-3 and conducted hardware, comparing Static (MCS 2 + 40% FEC), FEC-Only SDN-AP (MCS 2 locked), SM-SDN@Play (MCS-only + DMS probing), DEWRiM (worst-UE joint), and Proposed Joint (MCS + FEC) SDN-AP.]
+[PLACEHOLDER - GRAPH 4 (Dense-Audience Scalability — DMS Probing Breakdown): Total multicast + probing airtime (%) and co-channel unicast goodput vs. subscriber count N_{\text{UE}} \in [5, 150] in NS-3, showing SM-SDN@Play unicast probing saturation vs. O(1) broadcast scaling of Proposed Joint SDN-AP.]
+VI-C. Two-Stream Asymmetric Cohorts: Coupled Per-BSS MCS vs. Decoupled Per-Stream MCS
+[PLACEHOLDER - GRAPH 5 (Two-Stream Asymmetric Cell Evaluation): Bar and distribution chart where Stream 1 serves high-SNR Tier-1/2 UEs and Stream 2 serves mixed Tier-1–4 UEs, comparing hardware/NS-3 Coupled Per-BSS MCS + Per-Stream FEC against NS-3 Decoupled Per-Stream MCS + Per-Stream FEC, FEC-Only SDN-AP, and Static Non-SDN.]
+VI-D. Dual-Loop Adaptation Under Bursty Non-i.i.d. Channels and Mobility Step Shifts
+[PLACEHOLDER - GRAPH 6 (Dual-Loop Conformal Convergence & Hysteresis Stability): Time-series trace under temporally correlated burst erasures and sudden tier SNR drops, comparing Open-Loop ECDF (showing burst-induced post-FEC leakage) against Dual-Loop Conformal + Joint (MCS, FEC) adaptation (showing rapid \Delta r_{i,j} compensation and chatter-free MCS transitions).]
+VII. CONCLUSION
+APPENDICES
+Appendix A: Proof of Proposition 1 (Single-Radio-Port Edge Flow-Table Bound)
+[PLACEHOLDER - PROOF A: Exact rule count derivation combining unwatched-stream wildcard drops, priority-ordered nested port-mask prefixes, and default OFPP_NORMAL bridging.]
+Appendix B: Proofs of Lemma 1 and Proposition 2 (Burst-Shrinkage Condition & Counterfactual Predictor)
+[PLACEHOLDER - PROOF B: Derivative/finite-difference condition on l_u(m)\tau(m) and power-law elimination of \bar{T}_{\text{off}} from Lemma 1 of the interference model.]
+Appendix C: Proof of Proposition 3 (Finite-Time Post-FEC Outage Regret Bound)
+[PLACEHOLDER - PROOF C: Telescoping bounded-update proof bounding |\frac{1}{T}\sum_{t=1}^T e_{i,j}(t) - (1 - \gamma)| \le \frac{R_{\max,i} + r_{\text{trim}} + \eta}{\eta T} for arbitrary erasure sequences.]
+Completing Phase A and Phase B first gives you a tested codebase, a calibrated coaxial radio bench, and a submitted foundational manuscript on which Phase C builds directly without redundant rework.
+
+
+
+This standalone mathematical model formulates adaptive Application-Layer Forward Error Correction (AL-FEC) over an OpenFlow-enabled wired switching fabric connected to standard, unmodified (non-SDN) IEEE 802.11 Access Points (APs) for ubiquitous multicast UDP transport. Following the IETF FEC Framework (FECFRAME, RFC 6681) and systematic RaptorQ (RFC 6330) abstractions, arbitrary UDP datagram streams—such as distributed telemetry, digital-twin state synchronisation, edge model/firmware distribution, industrial publish–subscribe messaging, or real-time media—are protected as generic sequenced Application Data Unit (ADU) blocks without coupling the control, coding, or wireless airtime equations to any upper-layer media codec.
+Primary Mathematical Notation
+Symbol
+Definition
+G=(V,E)
+Directed wired SDN graph of OpenFlow switches V and links E
+S,A,U
+Sets of multicast UDP flows (i), non-SDN APs (j), and wireless UEs (u)
+(u,t)S
+Subset of multicast UDP flows subscribed to by UE u at time t
+Ui,j(t),Uj(t)
+UEs on AP j subscribed to flow i, and total reporting UEs on AP j
+Ach(c),Amc(c)
+All co-channel APs (NAP) and multicast-serving APs on channel c
+Tw,i,Gi,Ssym,i
+Block protection window (s), symbols/datagram, and symbol size (bits) for flow i
+Kpkt,i,Ki
+Systematic source UDP datagrams and source symbols (GiKpkt,i) per block
+Ssrc,i,Sfec,i
+Source and repair UDP payload sizes (bits) for flow i
+ri*(l;blk,i),ri(l;blk,i)
+Exact Binomial-tail and closed-form Gaussian repair datagram counts at loss l
+blk,i,i
+Target post-FEC block failure bound and spatial UE coverage quantile for flow i
+Bi,n,L,i,Ci(k)
+n-th cumulative repair layer, total layers, and cumulative repair datagrams ($1 \dots k$)
+lu,i(t),ei,j(t)
+Sliding-window pre-FEC erasure estimate and empirical post-FEC cohort outage rate
+ri,j(t)
+Outer-loop post-FEC conformal repair-datagram calibration offset
+Fi,j(l;t),li,j*(t),ki,j(t)
+Spatial pre-FEC ECDF, i-quantile erasure rate, and active FEC layer index
+Ti(t),ki(v,t)
+Directed multicast tree for flow i and max downstream layer index at switch v
+rv(t),Cv,v(t)
+Active OpenFlow entries, flow-table capacity, and table utilisation at switch v
+Ton,Toff,dint
+Mean active/idle external interference durations and duty cycle
+CCA,Pov()
+AP carrier-sense regime indicator ({0,1}) and frame-interference overlap probability
+int,admin
+CCA-deferred interference and beacon management airtime fractions
+mc(t),fb(t),uc(t)
+Multicast UDP+FEC, uplink feedback, and residual unicast airtime fractions
+B,Suc
+Co-channel unicast A-MPDU subframe depth and per-subframe UDP payload (bits)
+phs,phdr,psub,pf
+RTS/CTS, preamble/Block-ACK, per-subframe, and whole-attempt failure probabilities
+Reffuc,uc,E[BWuc(t)]
+Saturated unicast goodput rate during active airtime, MAC efficiency, and net goodput
+
+1. System Topology and Ubiquitous Multicast UDP Flow Model
+Consider a wired SDN distribution network modelled as a directed graph G=(V,E), where V denotes the set of OpenFlow-capable Ethernet switches and EVV denotes the set of directed wired links. A logically centralised SDN controller maintains global topological state over G and dynamically manages match-action flow entries across all switches vV.
+Let $\mathcal{S} = \{1, 2, \dots, S\}$ denote a set of concurrent multicast UDP datagram flows traversing G. Following AL-FEC encoding and layer header stamping at a head-end sender or Virtual Network Function (VNF), flow iS enters G at an ingress switch vsrc(i)V. Let $\mathcal{A} = \{1, 2, \dots, A\}$ denote the set of wireless Access Points. Each AP jA is a standard, unmodified IEEE 802.11 Layer-2 bridge (operating without onboard OpenFlow agents or custom MAC firmware, with multicast-to-unicast conversion disabled) connected via Ethernet to a unique egress switch veg(j)V on switch port peg(j). Every IPv4 multicast UDP datagram forwarded out of port peg(j) by switch veg(j) is bridged onto AP j's wireless Basic Service Set (BSS) using standard group-addressed IEEE 802.11 frames (01:00:5E:xx:xx:xx) without MAC-layer acknowledgements or Automatic Repeat reQuest (ARQ) retransmissions.
+Let $\mathcal{U} = \{1, 2, \dots, U\}$ denote the population of wireless User Equipment hosts (UEs). Unlike single-channel television viewing, a general UDP host may subscribe concurrently to multiple multicast UDP groups (e.g., multiple telemetry or publish–subscribe topics). At time t, each UE uU associates with a single AP (u,t)A and subscribes to an arbitrary flow subset (u,t)S. For each flow iS and AP jA, the active subscriber cohort Ui,j(t) and total reporting host set Uj(t) on AP j are:
+$$\mathcal{U}_{i,j}(t) = \bigl\{ u \in \mathcal{U} : i \in \Psi(u, t) \land \phi(u, t) = j \bigr\} \tag{1}$$
+$$\mathcal{U}_j(t) = \bigcup_{i \in \mathcal{S}} \mathcal{U}_{i,j}(t) \tag{2}$$
+Accordingly, $\mathcal{S}_j(t) = \{i \in \mathcal{S} : \vert{}\mathcal{U}_{i,j}(t)\vert{} > 0\}$ denotes the subset of multicast UDP flows with at least one active subscriber on AP j, and $\mathcal{A}_i(t) = \{j \in \mathcal{A} : \vert{}\mathcal{U}_{i,j}(t)\vert{} > 0\}$ denotes the subset of APs actively serving flow i. On any wireless radio channel c, let Ach(c) denote all co-channel APs within mutual carrier-sense range ($N_{\text{AP}} = \vert{}\mathcal{A}_{\text{ch}}(c)\vert{}$), comprising both the co-channel multicast-serving subset Amc(c)AAch(c) and any co-located unicast-only APs contending for the same wireless spectrum.
+2. Packetised Systematic RaptorQ AL-FEC for Arbitrary UDP Flows
+Under IETF FECFRAME (RFC 6681) and RFC 6330, each multicast UDP flow iS of nominal source bit rate Rsrc,i (bps) is partitioned into non-overlapping protection windows (source blocks) indexed by wZ+, each spanning a flow-specific latency window Tw,i>0 seconds. Source UDP ADUs arriving within window w are arranged into fixed-size encoding symbols of Ssym,i bits, with GiZ+ symbols encapsulated per systematic UDP datagram alongside Shdr,src bits of AL-FEC source payload ID metadata (applying internal zero-padding/code-shortening per RFC 6681 Section 5 when variable-length ADUs do not align to GiSsym,i, without transmitting padding bits over the wire). Each systematic source datagram carries a UDP payload of Ssrc,i=GiSsym,i+Shdr,src bits, yielding Kpkt,i source datagrams and Ki source symbols per block:
+$$K_{\text{pkt},i} = \left\lceil \frac{R_{\text{src},i} \, T_{w,i}}{G_i \, S_{\text{sym},i}} \right\rceil, \qquad K_i = G_i \, K_{\text{pkt},i} \quad (K_i \le 56{,}403) \tag{3}$$
+A systematic RaptorQ encoder ERQ() encodes the Ki source symbols of block w to emit the Kpkt,i systematic UDP datagrams $x_{i,w} = \{x_{i,w,1}, \dots, x_{i,w,K_{\text{pkt},i}}\}$ together with a head-end pool of R,i repair UDP datagrams $y_{i,w} = \{y_{i,w,1}, \dots, y_{i,w,R_{\max,i}}\}$. Each repair datagram carries Gi repair symbols and Shdr,fec FEC Payload ID bits (Sfec,i=GiSsym,i+Shdr,fec). When a receiving RaptorQ decoder DRQ() collects Msym distinct encoding symbols (from any combination of systematic and repair datagrams) for a block of Ki source symbols, the RFC 6330 block decoding failure probability PfailRQ(sym) as a function of symbol overhead sym=Msym-Ki satisfies:
+$$P_{\text{fail}}^{\text{RQ}}(\delta_{\text{sym}}) = \begin{cases} 1, & \delta_{\text{sym}} < 0 \\ 10^{-2(\delta_{\text{sym}} + 1)}, & \delta_{\text{sym}} \ge 0 \end{cases} \tag{4}$$
+Suppose Npkt=Kpkt,i+r datagrams (Kpkt,i source and $r \in \{0, 1, \dots, R_{\max,i}\}$ repair datagrams) are multicast across the wireless link to a UE experiencing marginal datagram erasure probability l[0,1) during window w. Because each erased datagram removes Gi symbols simultaneously and finite-block arrival counts fluctuate around their expectation (1-l)Npkt, modelling the intact datagram count within window w as $M_{\text{pkt}} \sim \operatorname{Binomial}(N_{\text{pkt}}, 1 - l)$ with Msym=GiMpkt gives the post-FEC block decoding failure probability:
+$$\mathcal{P}_{\text{blk}}(N_{\text{pkt}}, l; K_{\text{pkt},i}, G_i) = \sum_{m=0}^{N_{\text{pkt}}} \binom{N_{\text{pkt}}}{m} (1 - l)^m l^{N_{\text{pkt}} - m} \, P_{\text{fail}}^{\text{RQ}}\!\bigl(G_i(m - K_{\text{pkt},i})\bigr) \tag{5}$$
+Given flow i's target post-FEC block failure upper bound blk,i(0,0.5) (e.g., blk,i=10-3), the minimum required number of repair datagrams per block is:
+$$r_i^*(l; \epsilon_{\text{blk},i}) = \min \Bigl\{ r \in \{0, 1, \dots, R_{\max,i}\} : \mathcal{P}_{\text{blk}}(K_{\text{pkt},i} + r, l; K_{\text{pkt},i}, G_i) \le \epsilon_{\text{blk},i} \Bigr\} \tag{6}$$
+taking ri*(l;blk,i)=R,i if the feasible set is empty.
+Proposition 1 (Closed-Form Gaussian-Quantile Repair Bound). Let $\delta_{0,i} = \max\!\bigl(1, \lceil -\frac{1}{2}\log_{10}\epsilon_{\text{blk},i} \rceil\bigr)$ so that PfailRQ(0,i)10-2blk,iblk,i, and define Kreq,i=Kpkt,i+0,i/Gi and z1-blk,i=-1(1-blk,i), where -1() is the standard normal inverse cumulative distribution function. Under the Gaussian quantile approximation to $\operatorname{Binomial}(N_{\text{pkt}}, 1 - l)$ for l[0,1), ri*(l;blk,i) in (6) is approximated in closed form by:
+$$\tilde{r}_i(l; \epsilon_{\text{blk},i}) = \min\!\left( R_{\max,i},\; \left\lceil \frac{1}{1 - l} \left( \frac{z_{1-\epsilon_{\text{blk},i}}\sqrt{l} + \sqrt{z_{1-\epsilon_{\text{blk},i}}^2 l + 4 K_{\text{req},i}}}{2} \right)^{\!2} \right\rceil - K_{\text{pkt},i} \right) \tag{7}$$
+Proof: See Appendix A. Setting z1-blk,i=0 recovers deterministic mean-rate sizing, whereas z1-blk,i>0 accounts explicitly for finite-block Binomial variance.
+3. Cumulative Layering, Spatio-Temporal Control, and Wired-SDN Data Plane
+3.1 Network-Addressable Cumulative Layering and Egress Rewriting
+Because each non-SDN AP jA bridges all multicast frames arriving on port peg(j) directly to its wireless interface, per-(flow, AP) FEC adaptation is executed entirely inside the wired OpenFlow network G. At the head-end sender, the R,i repair datagrams in block w of flow i are partitioned into L,i disjoint cumulative layers $\mathcal{B}_{i,1}, \mathcal{B}_{i,2}, \dots, \mathcal{B}_{i,L_{\max,i}}$ satisfying n=1L,iBi,n=yi,w. Forwarding layers 1 through $k \in \{0, 1, \dots, L_{\max,i}\}$ delivers a cumulative repair datagram count (with Ci(0)=0) of:
+$$C_i(k) = \sum_{n=1}^{k} \vert{}\mathcal{B}_{i,n}\vert{} \tag{8}$$
+Unit-granularity per-datagram layering corresponds to L,i=R,i and $\vert{}\mathcal{B}_{i,n}\vert{} = 1$ (Ci(k)=k), whereas loss-stepped layering over grid points $0 = \ell_0 < \ell_1 < \dots < \ell_{L_{\max,i}} < 1$ sets $\vert{}\mathcal{B}_{i,n}\vert{} = r_i^*(\ell_n; \epsilon_{\text{blk},i}) - r_i^*(\ell_{n-1}; \epsilon_{\text{blk},i})$.
+To permit line-rate OpenFlow filtering without payload inspection, the sender stamps the systematic source flow Ti,0 and each repair layer Ti,n ($n = 1, \dots, L_{\max,i}$) with distinct Layer-3/Layer-4 header tuples:
+$$T_{i,0} = \bigl(x_{i,w},\; \mathcal{M}_{i,0},\; P_{\text{src},0},\; P_{\text{dst},i,0}\bigr), \qquad T_{i,n} = \bigl(\mathcal{B}_{i,n},\; \mathcal{M}_{i,n},\; P_{\text{src},n},\; P_{\text{dst},i,n}\bigr) \tag{9}$$
+Layers are differentiated either via distinct IPv4 multicast destination addresses Mi,n or via contiguous UDP source ports Psrc,n=Pbase,i+n-1 sharing a single repair multicast group Mi,fec. Where legacy receiving UDP sockets bind to a single canonical source/destination tuple, egress switch veg(j) executes OpenFlow Set-Field header rewriting immediately prior to output: peg(j), keeping the layered network transport transparent to both the non-SDN AP and the receiving application.
+3.2 Spatio-Temporal Telemetry and Closed-Loop / Utility Layer Selection
+For each block w of subscribed flow i(u,t), UE uUi,j(t) receives systematic subset x'i,w,uxi,w and repair subset y'i,w,un=1ki,jBi,n, attempts block recovery xi,w,u=DRQ(x'i,w,uy'i,w,u), and records both its pre-FEC systematic datagram erasure rate pre,u,i,w[0,1] and binary post-FEC block decoding failure indicator eu,i,w{0,1}:
+$$\epsilon_{\text{pre},u,i,w} = \frac{K_{\text{pkt},i} - |x'_{i,w,u}|}{K_{\text{pkt},i}}, \qquad e_{u,i,w} = \mathbf{1}\bigl\{\hat{x}_{i,w,u} \neq x_{i,w}\bigr\} \tag{10}$$
+Every Tfb=1/ffb seconds, each active UE uUj(t) transmits a consolidated unicast UDP feedback datagram reporting its sliding-window statistics across i(u,t) to the controller's telemetry service. Over lookback horizon Wi(t)={w:t-Twin<twt} (TwinTfb), the controller computes UE u's temporal pre-FEC erasure rate estimate lu,i(t) and, over the latest control epoch Wiep(t)={w:t-t<twt}, the empirical cohort post-FEC block outage rate ei,j(t):
+$$\hat{l}_{u,i}(t) = \frac{1}{|\mathcal{W}_i(t)|} \sum_{w \in \mathcal{W}_i(t)} \epsilon_{\text{pre},u,i,w}, \qquad \bar{e}_{i,j}(t) = \frac{1}{|\mathcal{U}_{i,j}(t)| \, |\mathcal{W}_i^{\text{ep}}(t)|} \sum_{u \in \mathcal{U}_{i,j}(t)} \sum_{w \in \mathcal{W}_i^{\text{ep}}(t)} e_{u,i,w} \tag{11}$$
+To absorb non-i.i.d. bursty wireless erasures (which exhibit greater intra-block variance than i.i.d. Binomial erasures at the same mean rate lu,i), the controller maintains a continuous conformal repair-datagram calibration offset ri,j(t)[-rtrim,i,R,i] (0rtrim,iR,i) updated at discrete control epochs tm+1=tm+t against target spatial coverage quantile i(0,1] (outage allowance i=1-i) with step sizes 0<dnup1:
+$$\Delta r_{i,j}(t_{m+1}) = \operatorname{clip}_{[-r_{\text{trim},i},\, R_{\max,i}]}\Bigl( \Delta r_{i,j}(t_m) + \eta_{\text{up}}\bigl[\bar{e}_{i,j}(t_m) - (1 - \gamma_i)\bigr]_+ - \eta_{\text{dn}}\bigl[(1 - \gamma_i) - \bar{e}_{i,j}(t_m)\bigr]_+ \Bigr) \tag{12}$$
+where [x]+=(0,x). Setting up=dn=0 with ri,j0 disables the outer loop and recovers pure open-loop pre-FEC adaptation.
+Proposition 2 (Finite-Time Post-FEC Spatial Outage Bound). Suppose maximum repair pool R,i is sufficient to protect quantile i of cohort Ui,j (meaning ei,j(tm)1-i whenever all R,i repair datagrams are forwarded) and layers up to R,i are available (Ci(L,i)=R,i, k,i=0). For any arbitrary, non-stationary, or temporally correlated wireless erasure process and any horizon M1 starting from ri,j(t1)[-rtrim,i,R,i], the empirical time-averaged cohort post-FEC outage rate under (12) and (15) satisfies:
+$$\frac{1}{M} \sum_{m=1}^{M} \bar{e}_{i,j}(t_m) \le (1 - \gamma_i) + \frac{R_{\max,i} + r_{\text{trim},i}}{\eta_{\text{dn}} M} \tag{13}$$
+Proof: See Appendix B.
+Using lu,i(t) and ri,j(t), two pluggable layer-selection policies are supported:
+Policy A — Quantile-Conformal SLA Selector (ki,jQC): Let Fi,j(l;t) denote the spatial ECDF over {lu,i(t)}uUi,j(t) and li,j*(t) its i-quantile:
+$$F_{i,j}(l; t) = \frac{1}{|\mathcal{U}_{i,j}(t)|} \sum_{u \in \mathcal{U}_{i,j}(t)} \mathbf{1}\bigl\{\hat{l}_{u,i}(t) \le l\bigr\}, \qquad l_{i,j}^*(t) = \inf \bigl\{ l \in [0, 1] : F_{i,j}(l; t) \ge \gamma_i \bigr\} \tag{14}$$
+Combining inner Binomial-tail sizing ri*(li,j*(t);blk,i) with outer conformal offset $\lceil \Delta r_{i,j}(t) \rceil$ selects:
+$$k_{i,j}^{\text{QC}}(t) = \min \Bigl\{ k \in \{k_{\min,i}, \dots, L_{\max,i}\} : C_i(k) \ge \operatorname{clip}_{[0,\, R_{\max,i}]}\!\bigl(r_i^*(l_{i,j}^*(t); \epsilon_{\text{blk},i}) + \lceil \Delta r_{i,j}(t) \rceil\bigr) \Bigr\} \tag{15}$$
+(With ri,j0, (15) reduces identically to the Open-Loop ECDF selector.)
+Policy B — Lagrangian Airtime–Reliability Utility Selector (kjutil): To avoid arbitrary quantile cliff jumps at small |Ui,j(t)| and detect the Pareto knee of the (1-l)-1 repair curve automatically, define the expected cohort block-delivery rate at layer k (shifted by outer-loop calibration $\tilde{C}_{i,j}(k, t) = \max(0, C_i(k) - \lceil \Delta r_{i,j}(t) \rceil)$) as:
+$$\bar{\Psi}_{i,j}(k; t) = \frac{1}{|\mathcal{U}_{i,j}(t)|} \sum_{u \in \mathcal{U}_{i,j}(t)} \Bigl[ 1 - \mathcal{P}_{\text{blk}}\!\bigl(K_{\text{pkt},i} + \tilde{C}_{i,j}(k, t),\, \hat{l}_{u,i}(t);\, K_{\text{pkt},i}, G_i\bigr) \Bigr] \tag{16}$$
+(Replacing Pblk(,lu,i) with its Beta-Binomial posterior predictive expectation additionally regularises newly joined UEs with few observed blocks.) Given flow priority/subscriber weights wi,j(t)>0 (e.g., wi,j(t)=|Ui,j(t)|), marginal wireless airtime price air,j>0, switching hysteresis weight 0, and cell multicast airtime cap ,j, AP j's layer vector kj(t)={ki,j(t)}iSj(t) solves:
+$$\bm{k}_j^{\text{util}}(t) = \operatorname*{arg\,max}_{\substack{k_{i,j} \in \{k_{\min,i}, \dots, L_{\max,i}\} \\ \rho_{\text{mc},j}(\bm{k}_j) \le \rho_{\max,j}}} \sum_{i \in \mathcal{S}_j(t)} \Bigl[ w_{i,j}(t)\,\bar{\Psi}_{i,j}(k_{i,j}; t) - \xi \bigl|k_{i,j} - k_{i,j}(t - \Delta t)\bigr| \Bigr] - \lambda_{\text{air},j}\,\rho_{\text{mc},j}(\bm{k}_j) \tag{17}$$
+where mc,j(kj) is AP j's wireless multicast airtime fraction defined in (31).
+3.3 Multicast Tree Pruning and Switch Flow-Table Utilisation
+For each active flow iS ($\mathcal{A}_i(t) \neq \emptyset$), the SDN controller computes a directed distribution tree Ti(t)=(Vi(t),Ei(t))G rooted at vsrc(i) and spanning {veg(j):jAi(t)}. Letting $\operatorname{Desc}_i(v, t) \subseteq \mathcal{A}_i(t)$ denote the active APs reachable from switch vVi(t) along Ti(t), the maximum repair layer required anywhere downstream of switch v is:
+$$k_i^{\max}(v, t) = \max_{j \in \operatorname{Desc}_i(v, t)} k_{i,j}(t) \tag{18}$$
+Upstream pruning installs one low-priority flow-wide drop rule at ingress switch vsrc(i) to discard all unused layers n>ki(vsrc(i),t) immediately at network ingress, while forwarding layer $n \in \{1, \dots, k_i^{\max}(v, t)\}$ at switch vVi(t) exclusively onto child tree links (v,w)Ei(t) with ki(w,t)n and attached AP ports peg(j) with veg(j)=v and ki,j(t)n. Under exact per-layer matching (OpenFlow 1.0+), flow i requires rv,iexact(t) flow entries at switch vV:
+$$r_{v,i}^{\text{exact}}(t) = \mathbf{1}\bigl\{v \in \mathcal{V}_i(t)\bigr\} \Bigl( 1 + k_i^{\max}(v, t) + \mathbf{1}\bigl\{v = v_{\text{src}}(i)\bigr\} \Bigr) \tag{19}$$
+Proposition 3 (Logarithmic Flow-Rule Compression via Bitwise Port Masks). Suppose repair layers $n \in \{1, \dots, L_{\max,i}\}$ of flow i share multicast destination Mi,fec and use contiguous UDP source ports Psrc,n=Pbase,i+n-1 without egress source-port rewriting. Let $0 = \kappa_0 < \kappa_1 < \dots < \kappa_{D_{v,i}(t)} = k_i^{\max}(v, t)$ denote the sorted distinct non-zero layer thresholds across switch v's outgoing tree links and attached AP ports, where Dv,i(t)Ti(t)+(v)+|{jAi(t):veg(j)=v}|. Using OpenFlow 1.3+ bitwise port masks (tp_src=val/mask), the rule count at switch v for an arbitrary base port Pbase,i satisfies:
+$$r_{v,i}^{\text{mask}}(t) \le \mathbf{1}\bigl\{v \in \mathcal{V}_i(t)\bigr\} \Bigl[ 1 + \mathbf{1}\bigl\{v = v_{\text{src}}(i)\bigr\} + D_{v,i}(t)\bigl(2\lfloor \log_2 L_{\max,i} \rfloor + 2\bigr) \Bigr] \tag{20}$$
+Furthermore, aligning $P_{\text{base},i} \equiv 0 \pmod{2^{\lceil \log_2 L_{\max,i} \rceil}}$ and ordering nested prefix ranges [Pbase,i,Pbase,i+d-1] in strictly descending OpenFlow priority from d=1 to Dv,i(t) tightens the exact rule count to:
+$$r_{v,i}^{\text{align}}(t) = \mathbf{1}\bigl\{v \in \mathcal{V}_i(t)\bigr\} \left[ 1 + \mathbf{1}\bigl\{v = v_{\text{src}}(i)\bigr\} + \sum_{d=1}^{D_{v,i}(t)} \operatorname{popcount}(\kappa_d) \right] \tag{21}$$
+where $\operatorname{popcount}(\kappa_d) \le \lfloor \log_2 L_{\max,i} \rfloor + 1$ is the binary Hamming weight of d.
+Proof: See Appendix C.
+Summing multicast rules rv,i(t) across all iS alongside baseline control rules rv,ctrl and active unicast rules rv,uc(t) yields total flow-table occupancy rv(t) and Ternary Content Addressable Memory (TCAM) utilisation v(t) for switch capacity Cv:
+$$r_v(t) = r_{v,\text{ctrl}} + r_{v,\text{uc}}(t) + \sum_{i \in \mathcal{S}} r_{v,i}(t), \qquad \eta_v(t) = \frac{r_v(t)}{C_v} \tag{22}$$
+4. IEEE 802.11 Framing, Stochastic Interference, and Channel Airtime Budget
+4.1 Exact Symbol-Quantised IEEE 802.11 PPDU Durations
+Let  denote the IEEE 802.11 MAC slot time, SIFS the Short Interframe Space, PIFS=SIFS+, and DIFS=SIFS+2 (in the 5 GHz band, $\sigma = 9\,\mu\text{s}$, $\tau_{\text{SIFS}} = 16\,\mu\text{s}$, $\tau_{\text{PIFS}} = 25\,\mu\text{s}$, $\tau_{\text{DIFS}} = 34\,\mu\text{s}$, with zero signal extension).
+For non-HT legacy OFDM frames (Beacons, RTS, CTS, ACK, and Block ACK) with preamble $\tau_{\text{pre}}^{\text{leg}} = 20\,\mu\text{s}$, OFDM symbol duration $\tau_{\text{sym}}^{\text{leg}} = 4\,\mu\text{s}$, Ssrv=16 SERVICE bits, and Stail=6 convolutional tail bits, an MPDU of Lmpdu bits transmitted at PHY rate Rphy occupies exact PPDU duration:
+$$\tau_{\text{ppdu}}^{\text{leg}}(L_{\text{mpdu}}, R_{\text{phy}}) = \tau_{\text{pre}}^{\text{leg}} + \tau_{\text{sym}}^{\text{leg}} \left\lceil \frac{S_{\text{srv}} + L_{\text{mpdu}} + S_{\text{tail}}}{R_{\text{phy}} \, \tau_{\text{sym}}^{\text{leg}}} \right\rceil \tag{23}$$
+For IEEE 802.11n HT-Mixed frames with preamble $\tau_{\text{pre}}^{\text{HT}} = (32 + 4 N_{\text{HT-LTF}})\,\mu\text{s}$ ($36\,\mu\text{s}$ for one spatial stream) and symbol duration symHT ($4\,\mu\text{s}$ at 800ns guard interval), a Physical Layer Service Data Unit (PSDU) of Lpsdu bits at HT PHY rate RphyHT occupies:
+$$\tau_{\text{ppdu}}^{\text{HT}}(L_{\text{psdu}}, R_{\text{phy}}^{\text{HT}}) = \tau_{\text{pre}}^{\text{HT}} + \tau_{\text{sym}}^{\text{HT}} \left\lceil \frac{S_{\text{srv}} + L_{\text{psdu}} + S_{\text{tail}}}{R_{\text{phy}}^{\text{HT}} \, \tau_{\text{sym}}^{\text{HT}}} \right\rceil \tag{24}$$
+Encapsulating a UDP payload of Sapp bits with Loh,ip=224bits (20 B IPv4 + 8 B UDP) and Loh,mac bits (8 B LLC/SNAP + 24 B non-QoS or 26 B QoS MAC header + 4 B FCS, i.e., 288 or 304bits) produces an MPDU of Lmpdu(Sapp) bits; aggregating B1 unicast QoS MPDUs with 32-bit MPDU delimiters and 32-bit word-alignment padding on subframes $1, \dots, B - 1$ produces A-MPDU PSDU length Lampdu(B,Suc):
+$$L_{\text{mpdu}}(S_{\text{app}}) = S_{\text{app}} + L_{\text{oh,ip}} + L_{\text{oh,mac}}, \qquad L_{\text{ampdu}}(B, S_{\text{uc}}) = (B - 1)L_{\text{sub}}(S_{\text{uc}}) + 32 + L_{\text{mpdu}}(S_{\text{uc}}) \tag{25}$$
+where $L_{\text{sub}}(S_{\text{uc}}) = 32 + 32\lceil L_{\text{mpdu}}(S_{\text{uc}}) / 32 \rceil$. Evaluating (23) and (24) defines bcn=ppduleg(Lbcn,Rbcn), RTS=ppduleg(160,Rctrl), CTS=ppduleg(112,Rctrl), ACK=ppduleg(112,Rctrl), BA=ppduleg(256,Rctrl), flow-i multicast PPDU durations src,i=ppduHT(Lmpdu(Ssrc,i),Rphymc) and fec,i=ppduHT(Lmpdu(Sfec,i),Rphymc), uplink feedback PPDU duration fb,ppdu,u(t)=ppduHT(Lmpdu(Sfb,u(t)),Rphy,ufb), and unicast data PPDU duration data=ppduHT(Lampdu(B,Suc),Rphyuc).
+4.2 Stochastic Interference Overlap and Spatial Erasure Model
+Consider an external co-channel interference process X(t){OFF,ON} alternating between active bursts of mean holding time Ton0 and exponentially distributed idle gaps $T_{\text{off}} \sim \operatorname{Exp}(1 / \bar{T}_{\text{off}})$ of mean duration Toff>0, with interference duty cycle:
+$$d_{\text{int}} = \frac{\bar{T}_{\text{on}}}{\bar{T}_{\text{on}} + \bar{T}_{\text{off}}} \in [0, 1) \tag{26}$$
+Let Prx,intAP denote the interference power incident at a transmitting co-channel AP and CCA denote its Clear Channel Assessment (CCA) Energy Detection threshold, defining the binary sensing regime indicator CCA=1{Prx,intAPCCA}{0,1}, where CCA=1 represents carrier-sensed deferral and CCA=0 represents hidden-node interference.
+Lemma 1 (Unified Interference Overlap Probability). Under the alternating renewal interference process X(t) with duty cycle dint[0,1) and exponential idle gaps $T_{\text{off}} \sim \operatorname{Exp}(1 / \bar{T}_{\text{off}})$, the probability Pov()[0,1) that an on-air frame segment of duration >0 overlaps at least one active interference burst is:
+$$P_{\text{ov}}(\tau) = \begin{cases} 0, & d_{\text{int}} = 0 \\[4pt] 1 - (1 - d_{\text{int}})^{1 - \chi_{\text{CCA}}} \exp\!\left(-\dfrac{\tau}{\bar{T}_{\text{off}}}\right), & d_{\text{int}} \in (0, 1) \end{cases} \tag{27}$$
+Proof: See Appendix D.
+For any wireless receiver u decoding a segment of duration  at modulation and coding scheme MCS, let perr,u(0)(,MCS) denote its clean thermal-noise error probability at SNR u(0) and perr,u(int)(,MCS) denote its interference-overlapped error probability at degraded SINR u(int). By total probability, receiver u's marginal segment erasure rate is:
+$$l_u(\tau, \text{MCS}) = \bigl(1 - P_{\text{ov}}(\tau)\bigr) p_{\text{err},u}^{(0)}(\tau, \text{MCS}) + P_{\text{ov}}(\tau) \, p_{\text{err},u}^{(\text{int})}(\tau, \text{MCS}) \tag{28}$$
+Evaluating (28) at =src,i and fixed AP multicast rate MCSmc predicts UE u's expected pre-FEC datagram erasure rate E[lu,i]=lu(src,i,MCSmc).
+4.3 Zero-Calibration Wireless Channel Airtime Budget
+Normalised to 1s of wall-clock time on channel c, non-unicast wireless occupancy comprises four fractional components:
+CCA-Deferred Interference and Administrative Beacon Airtime (int,admin):
+$$\rho_{\text{int}} = \chi_{\text{CCA}} \, d_{\text{int}}, \qquad \rho_{\text{admin}} = \sum_{j \in \mathcal{A}_{\text{ch}}(c)} \frac{\tau_{\text{PIFS}} + \tau_{\text{bcn}}}{I_{b,j}} \tag{29}$$
+where Ib,j=NTU,jTU ($\tau_{\text{TU}} = 1024\,\mu\text{s}$) is AP j's beacon interval. Because any beacon or multicast deferral wait during X(t)=ON occurs inside int, no duplicate carrier-sense wait penalty is subtracted outside ON intervals.
+Multicast UDP and Adaptive FEC Airtime (mc(t)):
+Depending on whether AP j transmits buffered groupcast frames in DTIM/TXOP bursts separated by SIFS (Mode A) or via per-frame EDCA contention with TxopLimit = 0 (Mode B), the per-datagram MAC interframe overhead mac,mc is:
+$$\tau_{\text{mac,mc}} = \begin{cases} \tau_{\text{SIFS}}, & \text{Mode A (DTIM / TXOP burst)} \\[3pt] \tau_{\text{AIFS,mc}} + \dfrac{CW_{\min,\text{mc}}}{2}\,\sigma, & \text{Mode B (per-frame EDCA)} \end{cases} \tag{30}$$
+Under wired-SDN control, egress switch veg(j) forwards Kpkt,i/Tw,i source datagrams/s and Ci(ki,j(t))/Tw,i repair datagrams/s exclusively for subscribed flows iSj(t):
+$$\rho_{\text{mc}}^{\text{SDN}}(t) = \sum_{j \in \mathcal{A}_{\text{mc}}(c)} \rho_{\text{mc},j}\bigl(\bm{k}_j(t)\bigr) = \sum_{j \in \mathcal{A}_{\text{mc}}(c)} \sum_{i \in \mathcal{S}_j(t)} \frac{K_{\text{pkt},i}\bigl(\tau_{\text{src},i} + \tau_{\text{mac,mc}}\bigr) + C_i\!\bigl(k_{i,j}(t)\bigr)\bigl(\tau_{\text{fec},i} + \tau_{\text{mac,mc}}\bigr)}{T_{w,i}} \tag{31}$$
+Conversely, in a static non-SDN Layer-2 broadcast domain without dynamic per-AP layer filtering, all S flows flood to every multicast AP jAmc(c) at static repair redundancy ri,static=ri*(lstatic,i;blk,i):
+$$\rho_{\text{mc}}^{\text{base}} = |\mathcal{A}_{\text{mc}}(c)| \sum_{i \in \mathcal{S}} \frac{K_{\text{pkt},i}\bigl(\tau_{\text{src},i} + \tau_{\text{mac,mc}}\bigr) + r_{i,\text{static}}\bigl(\tau_{\text{fec},i} + \tau_{\text{mac,mc}}\bigr)}{T_{w,i}} \tag{32}$$
+Consolidated Uplink UE Feedback Airtime (fb(t)):
+Each active UE uUj(t) on channel c transmits a consolidated feedback UDP datagram at frequency ffb Hz carrying payload Sfb,u(t)=Sfb,hdr+|j(u,t)|Sfb,rec bits across its locally subscribed flows j(u,t)=(u,t)Sj(t). A single feedback attempt occupies active medium time fb,vul,u(t)=fb,ppdu,u(t)+SIFS+ACK and fails with probability pf,fb,u=lu(fb,vul,u(t),MCSfb,u), requiring an expected Mfb,u=r=0Nretrypf,fb,ur transmission attempts. Excluding idle UE backoff slots (during which co-channel unicast traffic remains free to transmit), uplink feedback occupies:
+$$\rho_{\text{fb}}^{\text{SDN}}(t) = f_{\text{fb}} \sum_{j \in \mathcal{A}_{\text{mc}}(c)} \sum_{u \in \mathcal{U}_j(t)} \bar{M}_{\text{fb},u}\bigl(\tau_{\text{DIFS}} + \tau_{\text{fb,vul},u}(t)\bigr), \qquad \rho_{\text{fb}}^{\text{base}} = 0 \tag{33}$$
+Residual Co-Channel Unicast Airtime (uc(t)):
+$$\rho_{\text{uc}}(t) = \max\bigl(0,\; 1 - \rho_{\text{int}} - \rho_{\text{admin}} - \rho_{\text{mc}}(t) - \rho_{\text{fb}}(t)\bigr) \tag{34}$$
+5. Renewal-Reward Co-Channel Unicast Goodput and Multi-Flow Scalability
+5.1 Renewal-Reward Unicast A-MPDU Goodput
+Consider a saturated co-channel unicast flow transmitting A-MPDUs of B1 subframes (each carrying UDP payload Suc bits) at HT PHY rate Rphyuc (MCSuc), with RTS/CTS indicator RTS{0,1} and MAC retry limit Nretry. An aborted RTS/CTS handshake expends fail,hs=RTS+SIFS+CTS, whereas a complete frame exchange (or Block ACK timeout after A-MPDU transmission) expends:
+$$\tau_{\text{succ}} = \chi_{\text{RTS}}\bigl(\tau_{\text{RTS}} + 2\tau_{\text{SIFS}} + \tau_{\text{CTS}}\bigr) + \tau_{\text{data}} + \tau_{\text{SIFS}} + \tau_{\text{BA}} \tag{35}$$
+(replacing BA with ACK if B=1 without Block ACK). Let phs=RTSluc(fail,hs,MCSctrl) denote the RTS/CTS failure probability (phs=0 if RTS=0), phdr=luc(preHT+SIFS+BA,MCSctrl) denote the combined HT-preamble and Block-ACK failure probability conditioned on handshake survival, and psub=luc(sub,MCSuc) denote the marginal erasure rate of a single subframe of duration sub=Lsub(Suc)/Rphyuc. The MAC advances backoff stage rr+1 only when no valid Block ACK acknowledging at least one subframe returns, yielding whole-attempt failure probability pf and expected on-air exchange duration tx:
+$$p_f = 1 - (1 - p_{\text{hs}})(1 - p_{\text{hdr}})(1 - p_{\text{all\_sub}}), \qquad \bar{\tau}_{\text{tx}} = p_{\text{hs}}\,\tau_{\text{fail,hs}} + (1 - p_{\text{hs}})\,\tau_{\text{succ}} \tag{36}$$
+where pall_sub is the probability that all B subframes fail simultaneously (pall_sub=psubB under independent subframe erasures, or pall_sub=luc(data,MCSuc) under burst-correlated erasures). At retry stage $r \in \{0, 1, \dots, N_{\text{retry}}\}$, the contention window is drawn uniformly from $\{0, 1, \dots, CW_r\}$:
+$$CW_r = \min\bigl((CW_{\min} + 1)2^r - 1,\; CW_{\max}\bigr), \qquad \mathbb{E}[\text{backoff}_r] = \frac{CW_r}{2}\,\sigma \tag{37}$$
+Proposition 4 (Renewal-Reward Unicast A-MPDU Goodput). Define the attempt-weighted mean backoff slot count across retry stages $r \in \{0, \dots, N_{\text{retry}}\}$ as $\bar{W}_{\text{uc}} = \bigl(\sum_{r=0}^{N_{\text{retry}}} p_f^r (CW_r / 2)\bigr) / \bigl(\sum_{r=0}^{N_{\text{retry}}} p_f^r\bigr)$. Regardless of intra-A-MPDU subframe error correlation beyond pall_sub in (36), the effective saturated unicast goodput rate Reffuc during active unicast airtime is:
+$$R_{\text{eff}}^{\text{uc}} = \frac{B \, S_{\text{uc}} (1 - p_{\text{hs}})(1 - p_{\text{hdr}})(1 - p_{\text{sub}})}{\tau_{\text{DIFS}} + \bar{\tau}_{\text{tx}} + \bar{W}_{\text{uc}}\,\sigma} \tag{38}$$
+Proof: See Appendix E.
+Multiplying residual unicast airtime (34) by (38) yields the expected achievable co-channel unicast goodput:
+$$\mathbb{E}\bigl[BW_{\text{uc}}(t)\bigr] = \rho_{\text{uc}}(t) \, R_{\text{eff}}^{\text{uc}} \tag{39}$$
+5.2 Multi-Flow Airtime Reclamation and Linear Scaling Law
+Let uc=Reffuc/Rphyuc[0,1) denote the effective unicast MAC/PHY protocol efficiency. Whenever both the non-SDN baseline and wired-SDN configurations leave positive residual unicast airtime (ucbase>0 and ucSDN(t)>0), subtracting (39) under (32) from (39) under (31) yields the net reclaimed unicast goodput BWuc(t)=E[BWucSDN(t)]-E[BWucbase]:
+$$\Delta BW_{\text{uc}}(t) = \Bigl[ \bigl(\rho_{\text{mc}}^{\text{base}} - \rho_{\text{mc}}^{\text{SDN}}(t)\bigr) - \rho_{\text{fb}}^{\text{SDN}}(t) \Bigr] \eta_{\text{uc}} R_{\text{phy}}^{\text{uc}} \tag{40}$$
+Equation (40) decomposes wireless unicast reclamation into (i) unsubscribed-flow pruning ($i \in \mathcal{S} \setminus \mathcal{S}_j(t)$ never reaching AP j's radio), plus (ii) per-(flow, AP) adaptive FEC truncation (Ci(ki,j(t))<ri,static), minus (iii) uplink feedback airtime fbSDN(t). When extreme interference pushes li,j*(t)>lstatic,i, Ci(ki,j(t))>ri,static yields BWuc(t)<0 by design, expending extra airtime to preserve block-recovery reliability where static FEC fails.
+Corollary 1 (Linear and Affine Multi-Flow Goodput Reclamation). Consider a single co-channel multicast AP (|Amc(c)|=1) serving S active homogeneous multicast UDP flows (Tw,i=Tw, Kpkt,i=Kpkt, fec,i=fec, unit layering Ci(k)=k, required repair count rSDN<rstatic). Under disjoint subscriber cohorts of U0 UEs per flow (|U1(t)|=SU0, |1(u,t)|=1) with homogeneous per-UE feedback airtime fb,0=ffbMfb(DIFS+fb,vul), reclaimed unicast goodput scales strictly linearly with S:
+$$\Delta BW_{\text{uc}}(S) = S \left[ \frac{r_{\text{static}} - r_{\text{SDN}}}{T_w}\bigl(\tau_{\text{fec}} + \tau_{\text{mac,mc}}\bigr) - U_0 \tau_{\text{fb},0} \right] \eta_{\text{uc}} R_{\text{phy}}^{\text{uc}} \tag{41}$$
+Conversely, if a fixed host population Uc subscribes concurrently to all S multicast UDP flows (1(u,t)=S for all uU1), consolidated feedback payload Sfb,u=Sfb,hdr+SSfb,rec amortises packet headers across flows, yielding affine scaling with respect to S whose slope is governed by per-flow FEC savings minus only the incremental Sfb,rec symbol-time per host.
+6. Mathematical Proofs (Appendices A–E)
+Appendix A: Proof of Proposition 1 (Closed-Form Gaussian-Quantile Repair Bound)
+Choosing $\delta_{0,i} = \max\!\bigl(1, \lceil -\frac{1}{2}\log_{10}\epsilon_{\text{blk},i} \rceil\bigr)$ ensures via (4) that PfailRQ(sym)10-2(0,i+1)10-2blk,i whenever sym=Gi(m-Kpkt,i)0,i, i.e., whenever mKreq,i=Kpkt,i+0,i/Gi. Thus, the Binomial sum (5) is dominated by the lower-tail event P(Mpkt<Kreq,i)blk,i for $M_{\text{pkt}} \sim \operatorname{Binomial}(N_{\text{pkt}}, 1 - l)$.
+At l=0, Mpkt=Npkt deterministically, requiring $N_{\text{pkt}} \ge \lceil K_{\text{req},i} \rceil$ and $r = \lceil K_{\text{req},i} \rceil - K_{\text{pkt},i}$, matching (7) at l=0. For l(0,1), approximating Mpkt by $\mathcal{N}\bigl(N_{\text{pkt}}(1 - l),\, N_{\text{pkt}} l(1 - l)\bigr)$ maps P(Mpkt<Kreq,i)blk,i to:
+$$N_{\text{pkt}}(1 - l) - z_{1-\epsilon_{\text{blk},i}}\sqrt{N_{\text{pkt}} l(1 - l)} \ge K_{\text{req},i} \tag{42}$$
+where z1-blk,i=-1(1-blk,i)>0 for blk,i(0,0.5). Substituting u=Npkt>0 yields the quadratic inequality:
+$$(1 - l)u^2 - z_{1-\epsilon_{\text{blk},i}}\sqrt{l(1 - l)}\,u - K_{\text{req},i} \ge 0 \tag{43}$$
+Because l(0,1) and Kreq,i>0, the discriminant $\Delta = (1 - l)\bigl(z_{1-\epsilon_{\text{blk},i}}^2 l + 4 K_{\text{req},i}\bigr)$ is strictly positive. Factoring 1-l from the quadratic formula gives roots:
+$$u_{\pm} = \frac{z_{1-\epsilon_{\text{blk},i}}\sqrt{l} \pm \sqrt{z_{1-\epsilon_{\text{blk},i}}^2 l + 4 K_{\text{req},i}}}{2\sqrt{1 - l}} \tag{44}$$
+Since z1-blk,i2l+4Kreq,i>z1-blk,il, the roots satisfy u-<0<u+. Because u>0 and 1-l>0, (43) holds if and only if uu+. Squaring uu+, applying $\lceil \cdot \rceil$ to enforce NpktZ+, subtracting Kpkt,i, and capping at R,i establishes (7). $\blacksquare$
+Appendix B: Proof of Proposition 2 (Finite-Time Post-FEC Spatial Outage Bound)
+Let i=1-i[0,1) and define the unclipped step m=up[ei,j(tm)-i]+-dn[i-ei,j(tm)]+. Because updn>0, whenever ei,j(tm)i we have m=up(ei,j(tm)-i)dn(ei,j(tm)-i), and whenever ei,j(tm)<i we have m=-dn(i-ei,j(tm))=dn(ei,j(tm)-i). Thus, for all m1:
+$$\delta_m \ge \eta_{\text{dn}}\bigl(\bar{e}_{i,j}(t_m) - (1 - \gamma_i)\bigr) \tag{45}$$
+Because 0,i1 ensures ri*(l;blk,i)1 for all l[0,1), any state satisfying ri,j(tm)>R,i-1 yields $\lceil \Delta r_{i,j}(t_m) \rceil \ge R_{\max,i}$, forcing (15) with Ci(L,i)=R,i to select all R,i repair datagrams. By the upper-feasibility hypothesis, forwarding R,i repair datagrams yields ei,j(tm)i, which implies m0. Conversely, from any state ri,j(tm)R,i-1, since up1 and ei,j(tm)-i1-i1, we have ri,j(tm)+mR,i-1+upR,i. By induction from ri,j(t1)R,i, the upper clip at R,i in (12) is never active, while lower clipping at -rtrim,i can only increase the iterate:
+$$\Delta r_{i,j}(t_{m+1}) = \max\bigl(-r_{\text{trim},i},\; \Delta r_{i,j}(t_m) + \delta_m\bigr) \ge \Delta r_{i,j}(t_m) + \eta_{\text{dn}}\bigl(\bar{e}_{i,j}(t_m) - (1 - \gamma_i)\bigr) \tag{46}$$
+Summing (46) from m=1 to M telescopes the right-hand side:
+$$\eta_{\text{dn}} \sum_{m=1}^{M} \bigl(\bar{e}_{i,j}(t_m) - (1 - \gamma_i)\bigr) \le \Delta r_{i,j}(t_{M+1}) - \Delta r_{i,j}(t_1) \le R_{\max,i} - (-r_{\text{trim},i}) = R_{\max,i} + r_{\text{trim},i} \tag{47}$$
+Dividing (47) by dnM>0 establishes (13). $\blacksquare$
+Appendix C: Proof of Proposition 3 (Bitwise Port-Mask Rule Compression)
+Partitioning the active layers $\{1, \dots, k_i^{\max}(v, t)\}$ at switch vVi(t) by their distinct active outgoing port sets produces Dv,i(t) contiguous UDP source-port intervals [ad,bd]=[Pbase,i+d-1,Pbase,i+d-1] ($d = 1, \dots, D_{v,i}(t)$) of width Ld=d-d-1L,i. Because each outgoing tree link and attached AP port contributes at most one threshold d, Dv,i(t)Ti(t)+(v)+|{jAi(t):veg(j)=v}|.
+In a 16-bit UDP port field, an OpenFlow 1.3+ masked match tp_src=val/mask wildcarding the q least-significant bits represents a dyadic prefix block [m2q,(m+1)2q-1] of size 2q. In a minimal exact dyadic cover of [ad,bd], every block has size 2q with $q \in \{0, \dots, \lfloor \log_2 L_d \rfloor\}$, and all blocks of size >2q align to multiples of 2q+1. Consequently, at bit level q, at most one block of size 2q can sit to the left of larger blocks and at most one to the right (as two adjacent blocks of size 2q on an aligned 2q+1 boundary would merge, contradicting minimality):
+$$N_{\text{rules}}\bigl([a_d, b_d]\bigr) \le 2\bigl(\lfloor \log_2 L_d \rfloor + 1\bigr) \le 2\lfloor \log_2 L_{\max,i} \rfloor + 2 \tag{48}$$
+Summing (48) across $d = 1, \dots, D_{v,i}(t)$ plus one base flow rule for Ti,0 and (at v=vsrc(i)) one low-priority wildcard drop rule establishes (20).
+When $P_{\text{base},i} \equiv 0 \pmod{2^{\lceil \log_2 L_{\max,i} \rceil}}$, each prefix range [Pbase,i,Pbase,i+d-1] fixes the upper $16 - \lceil \log_2 L_{\max,i} \rceil$ bits of Pbase,i and spans [0,d-1] in the lower bits. Because the left boundary is aligned at offset 0, zero left-boundary dyadic blocks occur, and each 1-bit in the binary expansion of d=q:bq=12q contributes exactly one dyadic block:
+$$N_{\text{rules}}\bigl([P_{\text{base},i},\, P_{\text{base},i} + \kappa_d - 1]\bigr) = \operatorname{popcount}(\kappa_d) \le \lfloor \log_2 L_{\max,i} \rfloor + 1 \tag{49}$$
+Assigning strictly decreasing OpenFlow priorities $P_1 > P_2 > \dots > P_{D_{v,i}(t)}$ to nested ranges [Pbase,i,Pbase,i+d-1] ensures packets in [Pbase,i+d-1,Pbase,i+d-1] miss rules $1, \dots, d - 1$ and match level d exclusively, proving (21). $\blacksquare$
+Appendix D: Proof of Lemma 1 (Unified Interference Overlap Probability)
+At dint=0 (Ton=0), no interference bursts occur and Pov()=0. For dint(0,1), by alternating renewal theory, the stationary probability that X(t0)=OFF at an arbitrary unconditioned instant t0 is Toff/(Ton+Toff)=1-dint.
+Hidden-Node Regime (CCA=0): Because Prx,intAP<CCA, frame initiation at t0 is independent of X(t0). Avoiding overlap across [t0,t0+] requires X(t0)=OFF and residual idle time Tres,off>. By exponential memorylessness of $T_{\text{off}} \sim \operatorname{Exp}(1 / \bar{T}_{\text{off}})$:
+$$1 - P_{\text{ov}}(\tau)\big|_{\chi_{\text{CCA}} = 0} = \mathbb{P}\bigl(X(t_0) = \text{OFF}\bigr)\,\mathbb{P}\bigl(T_{\text{res,off}} > \tau \mid X(t_0) = \text{OFF}\bigr) = (1 - d_{\text{int}})\exp\!\left(-\frac{\tau}{\bar{T}_{\text{off}}}\right) \tag{50}$$
+Carrier-Sensed Regime (CCA=1): Because Prx,intAPCCA, IEEE 802.11 CCA freezes backoff timers whenever X(t)=ON and enforces post-busy backoff slots, conditioning frame initiation at t0 on X(t0)=OFF. Memorylessness of Toff at t0 gives:
+$$1 - P_{\text{ov}}(\tau)\big|_{\chi_{\text{CCA}} = 1} = \mathbb{P}\bigl(T_{\text{res,off}} > \tau \mid X(t_0) = \text{OFF}\bigr) = \exp\!\left(-\frac{\tau}{\bar{T}_{\text{off}}}\right) \tag{51}$$
+Combining (50) and (51) via the exponent (1-dint)1-CCA yields (27). $\blacksquare$
+Appendix E: Proof of Proposition 4 (Renewal-Reward Unicast A-MPDU Goodput)
+Under saturated unicast queue occupancy, define one renewal cycle from entry into backoff stage r=0 (CW0=CW) until either a valid Block ACK acknowledging 1 subframe resets the contention window to CW, or retry stage r=Nretry fails and the MAC resets for the next cycle. Letting Ir{0,1} indicate reaching stage $r \in \{0, \dots, N_{\text{retry}}\}$ within a cycle, independent attempt failure events of probability pf in (36) give E[Ir]=pfr, yielding expected cycle duration:
+$$\mathbb{E}[T_{\text{cycle}}] = \sum_{r=0}^{N_{\text{retry}}} p_f^r \left(\tau_{\text{DIFS}} + \bar{\tau}_{\text{tx}} + \frac{CW_r}{2}\,\sigma\right) \tag{52}$$
+On any reached attempt r, let Zr,b{0,1} indicate error-free delivery and acknowledgement of subframe $b \in \{1, \dots, B\}$. Conditioned on RTS/CTS survival (1-phs) and HT-preamble/Block-ACK survival (1-phdr), $\mathbb{E}[Z_{r,b} \mid I_r = 1] = (1 - p_{\text{hs}})(1 - p_{\text{hdr}})(1 - p_{\text{sub}})$. By linearity of expectation—holding without assuming statistical independence across $b = 1, \dots, B$ within the A-MPDU—the expected payload delivered on attempt r is:
+$$\mathbb{E}\!\left[\sum_{b=1}^{B} S_{\text{uc}} Z_{r,b} \,\middle|\, I_r = 1\right] = B \, S_{\text{uc}} (1 - p_{\text{hs}})(1 - p_{\text{hdr}})(1 - p_{\text{sub}}) \tag{53}$$
+Summing across stages $r = 0, \dots, N_{\text{retry}}$ yields expected cycle reward:
+$$\mathbb{E}[S_{\text{reward}}] = B \, S_{\text{uc}} (1 - p_{\text{hs}})(1 - p_{\text{hdr}})(1 - p_{\text{sub}}) \sum_{r=0}^{N_{\text{retry}}} p_f^r \tag{54}$$
+By the Renewal-Reward Theorem for i.i.d. cycles with 0<E[Tcycle]<, Reffuc=E[Sreward]/E[Tcycle]. Dividing numerator (54) and denominator (52) by r=0Nretrypfr1 cancels the geometric retry sum identically and establishes (38). $\blacksquare$
+7. Cold-Start Regularisation, Sigmoidal Utility Solver, and Control-Plane Algorithms
+Continuing the ubiquitous multicast UDP formulation from Section 6, this section formalises the Bayesian cold-start estimator for newly joined hosts, derives the polynomial-time solver for the constrained multi-flow utility problem in (17), and specifies the exact bitwise OpenFlow 1.3 port-mask compilation and tree-pruning algorithms.
+7.1 Bayesian Beta-Binomial Predictive Sizing for Cold-Start Hosts
+When a mobile or newly subscribing host uUi,j(t) joins flow i, its observed sample count $N_{\text{obs},u,i}(t) = \vert{}\mathcal{W}_i(t)\vert{} K_{\text{pkt},i}$ over lookback horizon Wi(t) is initially small, making the point estimate lu,i(t) in (11) noisy. Placing a conjugate $\operatorname{Beta}(\alpha_0, \beta_0)$ prior (e.g., Jeffreys prior $\alpha_0 = \beta_0 = \tfrac{1}{2}$) on host u's unknown erasure probability and observing $E_{\text{obs},u,i}(t) = \sum_{w \in \mathcal{W}_i(t)} (K_{\text{pkt},i} - \vert{}x'_{i,w,u}\vert{})$ erased systematic datagrams out of Nobs,u,i(t) transmitted systematic datagrams yields posterior parameters:
+$$\alpha_{u,i}(t) = \alpha_0 + E_{\text{obs},u,i}(t), \qquad \beta_{u,i}(t) = \beta_0 + N_{\text{obs},u,i}(t) - E_{\text{obs},u,i}(t) \tag{55}$$
+Marginalising the future block arrival count Mpkt across the posterior uncertainty of host u's erasure probability replaces the Binomial kernel in (5) and (16) with the Beta-Binomial predictive block failure probability:
+$$\mathcal{P}_{\text{blk},u,i}^{\text{BB}}(N_{\text{pkt}}; t) = \sum_{m=0}^{N_{\text{pkt}}} \binom{N_{\text{pkt}}}{m} \frac{\operatorname{B}\bigl(\alpha_{u,i}(t) + N_{\text{pkt}} - m,\; \beta_{u,i}(t) + m\bigr)}{\operatorname{B}\bigl(\alpha_{u,i}(t),\; \beta_{u,i}(t)\bigr)} P_{\text{fail}}^{\text{RQ}}\!\bigl(G_i(m - K_{\text{pkt},i})\bigr) \tag{56}$$
+where $\operatorname{B}(\cdot, \cdot)$ denotes the Euler Beta function. At small Nobs,u,i(t), (56) widens the predictive lower tail conservatively; as Nobs,u,i(t), Pblk,u,iBB(Npkt;t) converges pointwise to Pblk(Npkt,lu,i(t);Kpkt,i,Gi) in (5).
+7.2 Upper-Concave-Envelope Solver for Multi-Flow Utility Selection
+In Policy B (Eq. 17), the block-recovery curve 1-Pblk(Kpkt,i+r,l;Kpkt,i,Gi) as a function of repair count r is sigmoidal rather than globally concave: for moderate-to-high erasure rates l, adding a single repair datagram near r=0 produces negligible improvement (i,j0) until r approaches l1-lKpkt,i, above which diminishing returns set in. Consequently, a myopic single-step greedy check (i,j(k+1)-i,j(k)) stalls prematurely at k=k,i.
+Define each flow i's net reliability reward and incremental repair airtime at layer $k \in \{k_{\min,i}, \dots, L_{\max,i}\}$ on AP j as:
+$$V_{i,j}(k) = w_{i,j}(t)\,\bar{\Psi}_{i,j}(k; t) - \xi\bigl\vert{}k - k_{i,j}(t - \Delta t)\bigr\vert{} - \lambda_{\text{air},j}\,\Delta\rho_{i}(k), \qquad \Delta\rho_{i}(k) = \frac{C_i(k)\bigl(\tau_{\text{fec},i} + \tau_{\text{mac,mc}}\bigr)}{T_{w,i}} \tag{57}$$
+and let ,jfec=,j-iSj(t)Kpkt,i(src,i+mac,mc)Tw,i denote the residual multicast airtime budget available for repair layers on AP j.
+Proposition 5 (Upper-Concave-Envelope Multi-Flow Utility Allocation). When the unconstrained per-flow maxima $k_{i,j}^{\circ} = \arg\max_{k \in \{k_{\min,i}, \dots, L_{\max,i}\}} V_{i,j}(k)$ satisfy iSj(t)i(ki,j),jfec, the vector kj={ki,j}iSj(t) is a global optimum of (17) computable in $O\bigl(\sum_{i \in \mathcal{S}_j(t)} L_{\max,i}\bigr)$ time. When the budget constraint binds, let $\mathcal{H}_{i,j} = (h_{i,0}, h_{i,1}, \dots, h_{i,M_i})$ with hi,0=k,i and hi,Mi=ki,j denote the strictly increasing indices on the upper concave envelope of $\bigl\{\bigl(\Delta\rho_i(k), V_{i,j}(k)\bigr)\bigr\}_{k=k_{\min,i}}^{k_{i,j}^{\circ}}$ having positive, strictly decreasing marginal slopes:
+$$s_{i,m} = \frac{V_{i,j}(h_{i,m}) - V_{i,j}(h_{i,m-1})}{\Delta\rho_i(h_{i,m}) - \Delta\rho_i(h_{i,m-1})} > 0, \qquad s_{i,1} > s_{i,2} > \dots > s_{i,M_i} > 0 \tag{58}$$
+Advancing flows greedily in descending order of si,m until the next envelope chord exceeds ,jfec solves the linear-programming relaxation of (17) in $O\bigl(\sum_{i \in \mathcal{S}_j(t)} L_{\max,i} \log \vert{}\mathcal{S}_j(t)\vert{}\bigr)$ time with an optimality gap of at most one envelope chord i,m[Vi,j(hi,m)-Vi,j(hi,m-1)].
+Proof: See Appendix F.
+7.3 Bitwise Port-Mask Compilation and Wired-SDN Control Algorithms
+To prevent bit collisions when d=L,i is an exact power of two in Proposition 3 (Eq. 21), align the base repair UDP source port to $P_{\text{base},i} \equiv 0 \pmod{2^{Q_i}}$ with $Q_i = \lfloor \log_2 L_{\max,i} \rfloor + 1$ (for example, Pbase,i=49152=0xC000, which has 14 trailing zero bits and supports up to L,i=8192 aligned layers). Algorithms 1 and 2 specify the complete bitwise compilation and tree-pruning controller.
+
+Algorithm 1: CompileAlignedPortMasks(P_base, kappa, L_max)
+Input:  Aligned base UDP port P_base (divisible by 2^(floor(log2(L_max)) + 1)),
+        layer threshold kappa in {1, ..., L_max}.
+Output: Set of OpenFlow 1.3 (tp_src_val, tp_src_mask) pairs of size popcount(kappa).
+1: Rules <- empty list
+2: offset <- 0
+3: Q <- floor(log2(L_max)) + 1
+4: for q = Q down to 0 do
+5:     if ((kappa >> q) BITWISE_AND 1) == 1 then
+6:         val  <- P_base + offset
+7:         mask <- 0xFFFF BITWISE_XOR ((1 << q) - 1)
+8:         append (val, mask) to Rules
+9:         offset <- offset + (1 << q)
+10:    end if
+11: end for
+12: return Rules
+Plaintext
+Algorithm 2: Wired-SDN Ubiquitous Multicast UDP Control Loop
+Input:  Graph G=(V,E), multicast UDP flows S, non-SDN AP ports {v_eg(j), p_eg(j)},
+        policy mode in {QUANTILE_CONFORMAL, UTILITY_CONFORMAL}.
+1: At each control epoch t_m = t_{m-1} + Delta_t:
+2: Ingest consolidated UE feedback UDP datagrams; update U_{i,j}(t_m), l_hat_{u,i}(t_m), e_bar_{i,j}(t_m) via (1), (11)
+3: for each AP j in A do
+4:     S_j <- {i in S : |U_{i,j}(t_m)| > 0}
+5:     for each flow i in S_j do
+6:         Update conformal offset Delta_r_{i,j}(t_m) via (12)
+7:     end for
+8:     if policy == QUANTILE_CONFORMAL then
+9:         Compute k_{i,j}(t_m) independently for each i in S_j via (14)-(15)
+10:    else
+11:        Compute {k_{i,j}(t_m)}_{i in S_j} jointly via Proposition 5 upper-concave-envelope water-filling (57)-(58)
+12:    end if
+13: end for
+14: for each flow i in S do
+15:    A_i <- {j in A : |U_{i,j}(t_m)| > 0}
+16:    if A_i is empty then
+17:        Install priority-10 wildcard drop rule on M_{i,0} and M_{i,fec} at v_src(i); delete rules on v != v_src(i)
+18:        continue
+19:    end if
+20:    Compute shortest-path tree T_i = (V_i, E_i) rooted at v_src(i) spanning {v_eg(j) : j in A_i}
+21:    for each switch v in V_i in post-order traversal do
+22:        k_max <- max_{j in Desc_i(v)} k_{i,j}(t_m)
+23:        Install base rule matching M_{i,0} -> output to all child edges (v,w) in E_i and AP ports {p_eg(j) : v_eg(j)=v, j in A_i}
+24:        Extract sorted distinct thresholds 0 < kappa_1 < ... < kappa_D = k_max across child edges and attached APs
+25:        for d = 1 to D do
+26:            OutPorts_d <- {child edges (v,w) : k_i^max(w) >= kappa_d} U {p_eg(j) : v_eg(j)=v, k_{i,j} >= kappa_d}
+27:            Masks_d <- CompileAlignedPortMasks(P_base_i, kappa_d, L_max_i)
+28:            Install priority (1000 - d) rules for Masks_d on M_{i,fec} -> output: OutPorts_d
+29:        end for
+30:        if v == v_src(i) then
+31:            Install priority-10 wildcard drop rule matching M_{i,fec} (prunes layers > k_max at network ingress)
+32:        end if
+33:    end for
+34: end for
+Appendix F: Proof of Proposition 5 (Upper-Concave-Envelope Multi-Flow Allocation)
+When ∑i∈Sj(t)Δρi(ki,j∘)≤ρmax⁡,jfec\sum_{i \in \mathcal{S}_j(t)} \Delta\rho_i(k_{i,j}^{\circ}) \le \rho_{\max,j}^{\text{fec}}∑i∈Sj​(t)​Δρi​(ki,j∘​)≤ρmax,jfec​, the coupled airtime constraint in (17) is inactive; because the objective in (17) is an unweighted sum ∑i∈Sj(t)Vi,j(ki,j)\sum_{i \in \mathcal{S}_j(t)} V_{i,j}(k_{i,j})∑i∈Sj​(t)​Vi,j​(ki,j​) over independent per-flow variables ki,jk_{i,j}ki,j​, maximising each term independently via exhaustive evaluation of its Lmax⁡,i−kmin⁡,i+1L_{\max,i} - k_{\min,i} + 1Lmax,i​−kmin,i​+1 points yields a global maximum in O(∑i∈Sj(t)Lmax⁡,i)O\bigl(\sum_{i \in \mathcal{S}_j(t)} L_{\max,i}\bigr)O(∑i∈Sj​(t)​Lmax,i​) operations.
+When ∑i∈Sj(t)Δρi(ki,j∘)>ρmax⁡,jfec\sum_{i \in \mathcal{S}_j(t)} \Delta\rho_i(k_{i,j}^{\circ}) > \rho_{\max,j}^{\text{fec}}∑i∈Sj​(t)​Δρi​(ki,j∘​)>ρmax,jfec​, (17) forms a discrete Multiple-Choice Knapsack Problem (MCKP). Any layer k>ki,j∘k > k_{i,j}^{\circ}k>ki,j∘​ satisfies Δρi(k)>Δρi(ki,j∘)\Delta\rho_i(k) > \Delta\rho_i(k_{i,j}^{\circ})Δρi​(k)>Δρi​(ki,j∘​) and Vi,j(k)≤Vi,j(ki,j∘)V_{i,j}(k) \le V_{i,j}(k_{i,j}^{\circ})Vi,j​(k)≤Vi,j​(ki,j∘​) and is strictly dominated. Constructing the upper concave envelope Hi,j\mathcal{H}_{i,j}Hi,j​ of the monotonically ordered planar point set {(Δρi(k),Vi,j(k))}k=kmin⁡,iki,j∘\bigl\{\bigl(\Delta\rho_i(k), V_{i,j}(k)\bigr)\bigr\}_{k=k_{\min,i}}^{k_{i,j}^{\circ}}{(Δρi​(k),Vi,j​(k))}k=kmin,i​ki,j∘​​ via Graham's Andrew-monotone-chain scan requires O(Lmax⁡,i)O(L_{\max,i})O(Lmax,i​) time per flow and eliminates every non-concave sigmoidal interior index whose value lies below a convex combination of two envelope vertices. By standard MCKP linear-programming duality (Sinha and Zoltners), sorting all envelope chords si,ms_{i,m}si,m​ in (58) across i∈Sj(t)i \in \mathcal{S}_j(t)i∈Sj​(t) (or extracting them via a max-heap of size ∣Sj(t)∣\vert{}\mathcal{S}_j(t)\vert{}∣Sj​(t)∣ in O(∑iLmax⁡,ilog⁡∣Sj(t)∣)O\bigl(\sum_i L_{\max,i} \log \vert{}\mathcal{S}_j(t)\vert{}\bigr)O(∑i​Lmax,i​log∣Sj​(t)∣) time) and advancing along chords in descending slope order until the next chord (i∗,m∗)(i^*, m^*)(i∗,m∗) would exceed ρmax⁡,jfec\rho_{\max,j}^{\text{fec}}ρmax,jfec​ constructs the exact optimal integer part of the LP relaxation, which differs from the LP upper bound—and therefore from the exact integer optimum of (17)—by at most the fractional contribution of the single stopping chord Vi∗,j(hi∗,m∗)−Vi∗,j(hi∗,m∗−1)V_{i^*,j}(h_{i^*,m^*}) - V_{i^*,j}(h_{i^*,m^*-1})Vi∗,j​(hi∗,m∗​)−Vi∗,j​(hi∗,m∗−1​). ■\blacksquare■
+8. Ubiquitous Multicast UDP Workload Parameterisation
+Because the formulation treats UDP payloads exclusively through (Tw,i,Kpkt,i,Gi,Ssym,i,ϵblk,i,γi)(T_{w,i}, K_{\text{pkt},i}, G_i, S_{\text{sym},i}, \epsilon_{\text{blk},i}, \gamma_i)(Tw,i​,Kpkt,i​,Gi​,Ssym,i​,ϵblk,i​,γi​), heterogeneous multicast UDP applications map directly onto the same control plane. The table below illustrates four representative UDP traffic profiles alongside the IEEE 802.11n (5 GHz, 20 MHz) baseline parameters; achieved goodput and repair counts vary with topology, interference duty cycle, and path-loss distribution:
+Multicast UDP Workload Archetype
+Block Window Tw,i​
+Source Datagrams Kpkt,i​
+Symbols/Pkt Gi​ & Size Ssym,i​
+Nominal Rate Rsrc,i​
+Reliability SLA (ϵblk,i​,γi​)
+1. Digital-Twin / Industrial Telemetry Sync
+50 ms
+20 pkts
+Gi​=4, 1024 bits (128 B)
+1.64 Mbps
+ϵblk​=10−4, γ=0.98
+2. Edge AI Model / Firmware Multicast Push
+500 ms
+100 pkts
+Gi​=8, 1408 bits (176 B)
+2.25 Mbps
+ϵblk​=10−4, γ=0.95
+3. Vehicular / Sensor Map Tile Distribution
+100 ms
+25 pkts
+Gi​=5, 1600 bits (200 B)
+2.00 Mbps
+ϵblk​=10−3, γ=0.90
+4. Real-Time Packetised Media over UDP
+200 ms
+35 pkts
+Gi​=7, 1504 bits (188 B)
+1.84 Mbps
+ϵblk​=10−3, γ=0.95
+
+9. Ready-to-Paste IEEEtran LaTeX Source (Ubiquitous Multicast UDP)
+The self-contained LaTeX block below formats the complete codec-agnostic formulation, propositions, algorithm blocks, and appendices directly for IEEEtran.cls:
+Code snippet
+% ============================================================================
+% PREAMBLE PACKAGES & ENVIRONMENTS FOR IEEEtran.cls
+% ============================================================================
+% \usepackage{amsmath,amssymb,amsfonts,amsthm}
+% \usepackage{bm}
+% \usepackage{booktabs}
+% \usepackage{array}
+% \usepackage[ruled,vlined,linesnumbered]{algorithm2e}
+%
+% \newtheorem{proposition}{Proposition}
+% \newtheorem{lemma}{Lemma}
+% \newtheorem{corollary}{Corollary}
+% ============================================================================
+
+\section{System Architecture and Wired-SDN Multicast UDP FEC Formulation}
+\label{sec:system_model}
+
+This section formulates an application-agnostic Software-Defined Networking (SDN) framework for adaptive Application-Layer Forward Error Correction (AL-FEC) multicast UDP transport over an OpenFlow-enabled wired switching fabric feeding unmodified (non-SDN) IEEE~802.11 Access Points (APs). Following IETF FECFRAME (RFC~6681) and systematic RaptorQ (RFC~6330), arbitrary sequenced UDP datagram streams are protected in fixed-duration source blocks without coupling data-plane filtering or wireless airtime reclamation to any specific upper-layer payload format. Table~\ref{tab:notation} summarises the primary notation.
+
+\begin{table}[!t]
+\centering
+\caption{Summary of Primary Mathematical Notation}
+\label{tab:notation}
+\renewcommand{\arraystretch}{1.13}
+\begin{tabular}{@{}l p{0.67\columnwidth}@{}}
+\toprule
+\textbf{Symbol} & \textbf{Definition} \\
+\midrule
+$\mathcal{G} = (\mathcal{V}, \mathcal{E})$ & Directed wired SDN graph of switches $\mathcal{V}$ and links $\mathcal{E}$ \\
+$\mathcal{S}, \mathcal{A}, \mathcal{U}$ & Sets of multicast UDP flows ($i$), non-SDN APs ($j$), and UEs ($u$) \\
+$\Psi(u,t) \subseteq \mathcal{S}$ & Multicast UDP flow subset subscribed to by UE $u$ at time $t$ \\
+$\mathcal{U}_{i,j}(t), \mathcal{U}_j(t)$ & Active UEs for flow $i$ on AP $j$, and total reporting UEs on AP $j$ \\
+$\mathcal{A}_{\text{ch}}(c), \mathcal{A}_{\text{mc}}(c)$ & All co-channel APs ($N_{\text{AP}}$) and multicast APs on channel $c$ \\
+$T_{w,i}, G_i, S_{\text{sym},i}$ & Block window (s), symbols/datagram, and symbol size (bits) \\
+$K_{\text{pkt},i}, K_i$ & Systematic source UDP datagrams and symbols ($G_i K_{\text{pkt},i}$) \\
+$r_i^*(l;\epsilon_{\text{blk},i}), \tilde{r}_i$ & Exact Binomial-tail and closed-form Gaussian repair counts \\
+$\epsilon_{\text{blk},i}, \gamma_i$ & Target block failure bound and spatial UE coverage quantile \\
+$\mathcal{B}_{i,n}, L_{\max,i}, C_i(k)$ & $n$-th cumulative repair layer, max layers, and cumulative pkts \\
+$\hat{l}_{u,i}(t), \bar{e}_{i,j}(t)$ & Window-averaged pre-FEC erasure rate and post-FEC outage rate \\
+$\Delta r_{i,j}(t)$ & Outer-loop post-FEC conformal repair-datagram offset \\
+$F_{i,j}(l;t), k_{i,j}(t)$ & Spatial pre-FEC ECDF and selected FEC layer index for $(i,j)$ \\
+$\mathcal{T}_i(t), k_i^{\max}(v,t)$ & Multicast distribution tree and max downstream layer at switch $v$ \\
+$r_v(t), C_v, \eta_v(t)$ & Active OpenFlow rules, flow-table capacity, and utilisation at $v$ \\
+$\bar{T}_{\text{on}}, \bar{T}_{\text{off}}, d_{\text{int}}$ & Mean active/idle interference holding times and duty cycle \\
+$\chi_{\text{CCA}}, P_{\text{ov}}(\tau)$ & AP CCA regime indicator ($\{0,1\}$) and overlap probability \\
+$\rho_{\text{int}}, \rho_{\text{admin}}$ & CCA-deferred interference and beacon airtime fractions \\
+$\rho_{\text{mc}}(t), \rho_{\text{fb}}(t), \rho_{\text{uc}}(t)$ & Multicast UDP+FEC, uplink feedback, and residual unicast airtime \\
+$B, S_{\text{uc}}, N_{\text{retry}}$ & Unicast A-MPDU subframe depth, UDP payload, and retry limit \\
+$p_{\text{hs}}, p_{\text{hdr}}, p_{\text{sub}}, p_f$ & RTS/CTS, preamble/Block-ACK, subframe, and attempt error rates \\
+$R_{\text{eff}}^{\text{uc}}, \eta_{\text{uc}}$ & Saturated unicast goodput rate during active airtime and efficiency \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Network Topology and Multi-Group Subscriber Sets}
+\label{subsec:topology}
+
+Let $\mathcal{G} = (\mathcal{V}, \mathcal{E})$ represent the wired OpenFlow switching domain, managed by a logically centralised SDN controller. Let $\mathcal{S} = \{1, \dots, S\}$ denote the set of concurrent multicast UDP flows entering $\mathcal{G}$ at ingress switches $v_{\text{src}}(i) \in \mathcal{V}$, and let $\mathcal{A} = \{1, \dots, A\}$ denote the set of unmodified IEEE~802.11 Layer-2 APs attached to egress switches $v_{\text{eg}}(j) \in \mathcal{V}$ via ports $p_{\text{eg}}(j)$ (with multicast-to-unicast conversion disabled). Any multicast IPv4/UDP datagram forwarded out of $p_{\text{eg}}(j)$ is transmitted by AP $j$ as an unacknowledged IEEE~802.11 group-addressed frame.
+
+Each wireless host $u \in \mathcal{U} = \{1, \dots, U\}$ associates at time $t$ with AP $\phi(u,t) \in \mathcal{A}$ and subscribes concurrently to a flow subset $\Psi(u,t) \subseteq \mathcal{S}$. The flow-$i$ subscriber cohort $\mathcal{U}_{i,j}(t)$ and aggregate reporting host set $\mathcal{U}_j(t)$ on AP $j$ are
+\begin{align}
+\label{eq:u_ij}
+\mathcal{U}_{i,j}(t) &= \bigl\{ u \in \mathcal{U} : i \in \Psi(u,t) \land \phi(u,t) = j \bigr\}, \\
+\label{eq:u_j}
+\mathcal{U}_j(t) &= \bigcup_{i \in \mathcal{S}} \mathcal{U}_{i,j}(t).
+\end{align}
+Let $\mathcal{S}_j(t) = \{i \in \mathcal{S} : |\mathcal{U}_{i,j}(t)| > 0\}$ denote active flows on AP $j$, $\mathcal{A}_i(t) = \{j \in \mathcal{A} : |\mathcal{U}_{i,j}(t)| > 0\}$ denote active APs for flow $i$, and $\mathcal{A}_{\text{ch}}(c)$ ($N_{\text{AP}} = |\mathcal{A}_{\text{ch}}(c)|$) denote all co-channel APs sharing radio channel $c$, including the multicast-serving subset $\mathcal{A}_{\text{mc}}(c) \subseteq \mathcal{A} \cap \mathcal{A}_{\text{ch}}(c)$.
+
+\subsection{Packetised Systematic RaptorQ Sizing for UDP Blocks}
+\label{subsec:raptorq}
+
+Each multicast UDP flow $i \in \mathcal{S}$ of nominal source rate $R_{\text{src},i}$ (bps) is segmented into protection windows $w \in \mathbb{Z}^+$ of duration $T_{w,i}$ seconds. Source data are formatted into encoding symbols of $S_{\text{sym},i}$ bits, encapsulating $G_i \in \mathbb{Z}^+$ symbols and $S_{\text{hdr,src}}$ FECFRAME source payload-ID bits per UDP datagram ($S_{\text{src},i} = G_i S_{\text{sym},i} + S_{\text{hdr,src}}$):
+\begin{equation}
+\label{eq:k_pkt}
+K_{\text{pkt},i} = \left\lceil \frac{R_{\text{src},i} \, T_{w,i}}{G_i \, S_{\text{sym},i}} \right\rceil, \qquad K_i = G_i \, K_{\text{pkt},i}.
+\end{equation}
+For each block $w$, a systematic RaptorQ encoder $\mathcal{E}_{\text{RQ}}(\cdot)$ emits $K_{\text{pkt},i}$ systematic source datagrams $x_{i,w}$ and $R_{\max,i}$ repair datagrams $y_{i,w}$ ($S_{\text{fec},i} = G_i S_{\text{sym},i} + S_{\text{hdr,fec}}$ bits). Under RFC~6330, decoding failure probability $P_{\text{fail}}^{\text{RQ}}(\delta_{\text{sym}})$ at symbol overhead $\delta_{\text{sym}} = M_{\text{sym}} - K_i$ satisfies
+\begin{equation}
+\label{eq:rq_fail}
+P_{\text{fail}}^{\text{RQ}}(\delta_{\text{sym}}) =
+\begin{cases}
+1, & \delta_{\text{sym}} < 0, \\
+10^{-2(\delta_{\text{sym}} + 1)}, & \delta_{\text{sym}} \ge 0.
+\end{cases}
+\end{equation}
+When $N_{\text{pkt}} = K_{\text{pkt},i} + r$ datagrams traverse a wireless link with marginal datagram erasure probability $l \in [0, 1)$, modelling intact datagram arrivals as $M_{\text{pkt}} \sim \operatorname{Binomial}(N_{\text{pkt}}, 1 - l)$ ($M_{\text{sym}} = G_i M_{\text{pkt}}$) yields the post-FEC block failure probability and minimum repair count for target $\epsilon_{\text{blk},i} \in (0, 0.5)$:
+\begin{align}
+\label{eq:p_blk}
+\mathcal{P}_{\text{blk}}(N_{\text{pkt}}, l; K_{\text{pkt},i}, G_i) &= \sum_{m=0}^{N_{\text{pkt}}} \binom{N_{\text{pkt}}}{m} (1 - l)^m l^{N_{\text{pkt}} - m} \nonumber\\
+&\qquad\quad \times P_{\text{fail}}^{\text{RQ}}\!\bigl(G_i(m - K_{\text{pkt},i})\bigr), \\
+\label{eq:r_star}
+r_i^*(l; \epsilon_{\text{blk},i}) &= \min \Bigl\{ r \in \{0, \dots, R_{\max,i}\} : \nonumber\\
+&\qquad\quad \mathcal{P}_{\text{blk}}(K_{\text{pkt},i} + r, l; K_{\text{pkt},i}, G_i) \le \epsilon_{\text{blk},i} \Bigr\},
+\end{align}
+setting $r_i^*(l; \epsilon_{\text{blk},i}) = R_{\max,i}$ if infeasible. For cold-start hosts with $E_{\text{obs},u,i}(t)$ erasures out of $N_{\text{obs},u,i}(t)$ observed systematic datagrams under a $\operatorname{Beta}(\alpha_0, \beta_0)$ prior ($\alpha_{u,i} = \alpha_0 + E_{\text{obs},u,i}$, $\beta_{u,i} = \beta_0 + N_{\text{obs},u,i} - E_{\text{obs},u,i}$), replacing $(1-l)^m l^{N_{\text{pkt}}-m}$ in~\eqref{eq:p_blk} by $\operatorname{B}(\alpha_{u,i} + N_{\text{pkt}} - m, \beta_{u,i} + m)/\operatorname{B}(\alpha_{u,i}, \beta_{u,i})$ yields the posterior predictive block failure rate $\mathcal{P}_{\text{blk},u,i}^{\text{BB}}(N_{\text{pkt}}; t)$.
+
+\begin{proposition}[Closed-Form Gaussian-Quantile Repair Bound]
+\label{prop:gaussian_bound}
+Let $\delta_{0,i} = \max\!\bigl(1, \lceil -\frac{1}{2}\log_{10}\epsilon_{\text{blk},i} \rceil\bigr)$, $K_{\text{req},i} = K_{\text{pkt},i} + \delta_{0,i} / G_i$, and $z_{1-\epsilon_{\text{blk},i}} = \Phi^{-1}(1 - \epsilon_{\text{blk},i})$. Under the Gaussian quantile approximation to $\operatorname{Binomial}(N_{\text{pkt}}, 1 - l)$ for $l \in [0, 1)$, $r_i^*(l; \epsilon_{\text{blk},i})$ is approximated in closed form by
+\begin{equation}
+\label{eq:r_tilde}
+\tilde{r}_i(l; \epsilon_{\text{blk},i}) = \min\!\Biggl( R_{\max,i},\; \Biggl\lceil \frac{\bigl(z_{1-\epsilon_{\text{blk},i}}\sqrt{l} + \sqrt{z_{1-\epsilon_{\text{blk},i}}^2 l + 4 K_{\text{req},i}}\bigr)^{\!2}}{4(1 - l)} \Biggr\rceil - K_{\text{pkt},i} \Biggr).
+\end{equation}
+\end{proposition}
+\begin{IEEEproof}
+See Appendix~\ref{app:proof_prop1}.
+\end{IEEEproof}
+
+\subsection{Cumulative Layering and Dual-Loop / Utility Control}
+\label{subsec:control}
+
+The $R_{\max,i}$ repair datagrams in block $w$ are partitioned into $L_{\max,i}$ disjoint cumulative layers $\mathcal{B}_{i,1}, \dots, \mathcal{B}_{i,L_{\max,i}}$ delivering cumulative count $C_i(k) = \sum_{n=1}^k |\mathcal{B}_{i,n}|$ ($C_i(0)=0$), addressed via Layer-3/Layer-4 tuples
+\begin{equation}
+\label{eq:tuples}
+\begin{aligned}
+T_{i,0} &= \bigl(x_{i,w},\; \mathcal{M}_{i,0},\; P_{\text{src},0},\; P_{\text{dst},i,0}\bigr), \\
+T_{i,n} &= \bigl(\mathcal{B}_{i,n},\; \mathcal{M}_{i,n},\; P_{\text{src},n},\; P_{\text{dst},i,n}\bigr), \quad n = 1, \dots, L_{\max,i}.
+\end{aligned}
+\end{equation}
+For each block $w$ of flow $i \in \Psi(u,t)$, UE $u$ records pre-FEC datagram erasure rate $\epsilon_{\text{pre},u,i,w} = (K_{\text{pkt},i} - |x'_{i,w,u}|)/K_{\text{pkt},i}$ and binary post-FEC block failure $e_{u,i,w} = \mathbf{1}\{\hat{x}_{i,w,u} \neq x_{i,w}\}$, reporting consolidated summaries every $T_{\text{fb}} = 1/f_{\text{fb}}$~s. Over sliding window $\mathcal{W}_i(t)$ and latest control epoch $\mathcal{W}_i^{\text{ep}}(t)$ of duration $\Delta t$, the controller computes
+\begin{align}
+\label{eq:l_hat}
+\hat{l}_{u,i}(t) &= \frac{1}{|\mathcal{W}_i(t)|} \sum_{w \in \mathcal{W}_i(t)} \epsilon_{\text{pre},u,i,w}, \\
+\label{eq:e_bar}
+\bar{e}_{i,j}(t) &= \frac{1}{|\mathcal{U}_{i,j}(t)| \, |\mathcal{W}_i^{\text{ep}}(t)|} \sum_{u \in \mathcal{U}_{i,j}(t)} \sum_{w \in \mathcal{W}_i^{\text{ep}}(t)} e_{u,i,w},
+\end{align}
+and updates the conformal repair offset $\Delta r_{i,j}(t_m) \in [-r_{\text{trim},i}, R_{\max,i}]$ ($0 < \eta_{\text{dn}} \le \eta_{\text{up}} \le 1$) at epochs $t_{m+1} = t_m + \Delta t$:
+\begin{equation}
+\label{eq:conformal_update}
+\begin{aligned}
+\Delta r_{i,j}(t_{m+1}) = \operatorname{clip}_{[-r_{\text{trim},i},\, R_{\max,i}]}\Bigl( &\Delta r_{i,j}(t_m) + \eta_{\text{up}}\bigl[\bar{e}_{i,j}(t_m) - (1 - \gamma_i)\bigr]_+ \\
+&- \eta_{\text{dn}}\bigl[(1 - \gamma_i) - \bar{e}_{i,j}(t_m)\bigr]_+ \Bigr).
+\end{aligned}
+\end{equation}
+
+\begin{proposition}[Finite-Time Post-FEC Spatial Outage Bound]
+\label{prop:conformal_bound}
+Suppose $C_i(L_{\max,i}) = R_{\max,i}$ ($k_{\min,i}=0$) and forwarding all $R_{\max,i}$ repair datagrams satisfies $\bar{e}_{i,j}(t_m) \le 1 - \gamma_i$. For any arbitrary or temporally correlated wireless erasure sequence over $M \ge 1$ epochs, the Quantile-Conformal selector~\eqref{eq:k_qc} satisfies
+\begin{equation}
+\label{eq:outage_regret}
+\frac{1}{M} \sum_{m=1}^{M} \bar{e}_{i,j}(t_m) \le (1 - \gamma_i) + \frac{R_{\max,i} + r_{\text{trim},i}}{\eta_{\text{dn}} M}.
+\end{equation}
+\end{proposition}
+\begin{IEEEproof}
+See Appendix~\ref{app:proof_prop2}.
+\end{IEEEproof}
+
+Under \emph{Policy~A (Quantile-Conformal SLA)}, using spatial ECDF $F_{i,j}(l;t) = |\mathcal{U}_{i,j}(t)|^{-1}\sum_{u \in \mathcal{U}_{i,j}(t)} \mathbf{1}\{\hat{l}_{u,i}(t) \le l\}$ and quantile $l_{i,j}^*(t) = \inf\{l \in [0,1] : F_{i,j}(l;t) \ge \gamma_i\}$, the selected layer is
+\begin{equation}
+\label{eq:k_qc}
+k_{i,j}^{\text{QC}}(t) = \min \Bigl\{ k \in \{k_{\min,i}, \dots, L_{\max,i}\} : C_i(k) \ge \operatorname{clip}_{[0, R_{\max,i}]}\!\bigl(r_i^*(l_{i,j}^*(t); \epsilon_{\text{blk},i}) + \lceil \Delta r_{i,j}(t) \rceil\bigr) \Bigr\}.
+\end{equation}
+Under \emph{Policy~B (Lagrangian Airtime--Reliability Utility)}, let $\tilde{C}_{i,j}(k,t) = \max(0, C_i(k) - \lceil \Delta r_{i,j}(t) \rceil)$ and $\bar{\Psi}_{i,j}(k;t) = |\mathcal{U}_{i,j}(t)|^{-1}\sum_{u \in \mathcal{U}_{i,j}(t)} [1 - \mathcal{P}_{\text{blk},u,i}^{\text{BB}}(K_{\text{pkt},i} + \tilde{C}_{i,j}(k,t); t)]$. Given flow weights $w_{i,j}(t) > 0$, airtime price $\lambda_{\text{air},j} > 0$, switching penalty $\xi \ge 0$, and cell multicast budget $\rho_{\max,j}$, AP $j$'s layer vector $\bm{k}_j(t)$ solves
+\begin{equation}
+\label{eq:k_util}
+\bm{k}_j^{\text{util}}(t) = \operatorname*{arg\,max}_{\substack{k_{i,j} \in \{k_{\min,i}, \dots, L_{\max,i}\} \\ \rho_{\text{mc},j}(\bm{k}_j) \le \rho_{\max,j}}} \sum_{i \in \mathcal{S}_j(t)} \Bigl[ w_{i,j}(t)\,\bar{\Psi}_{i,j}(k_{i,j}; t) - \xi\bigl|k_{i,j} - k_{i,j}(t - \Delta t)\bigr| \Bigr] - \lambda_{\text{air},j}\,\rho_{\text{mc},j}(\bm{k}_j).
+\end{equation}
+
+\begin{proposition}[Upper-Concave-Envelope Multi-Flow Utility Solver]
+\label{prop:utility_solver}
+Let $V_{i,j}(k) = w_{i,j}(t)\bar{\Psi}_{i,j}(k;t) - \xi|k - k_{i,j}(t-\Delta t)| - \lambda_{\text{air},j}\Delta\rho_i(k)$ where $\Delta\rho_i(k) = C_i(k)(\tau_{\text{fec},i} + \tau_{\text{mac,mc}})/T_{w,i}$, and let $k_{i,j}^{\circ} = \arg\max_k V_{i,j}(k)$. If $\sum_{i \in \mathcal{S}_j(t)} \Delta\rho_i(k_{i,j}^{\circ})$ fits within $\rho_{\max,j}$, $\{k_{i,j}^{\circ}\}$ is globally optimal in $O(\sum_i L_{\max,i})$ time; otherwise, greedy allocation along the Graham-scan upper concave envelope slopes of $\{(\Delta\rho_i(k), V_{i,j}(k))\}_{k=k_{\min,i}}^{k_{i,j}^{\circ}}$ solves the LP relaxation of~\eqref{eq:k_util} in $O(\sum_i L_{\max,i} \log |\mathcal{S}_j(t)|)$ time within at most one envelope chord of the integer optimum.
+\end{proposition}
+\begin{IEEEproof}
+See Appendix~\ref{app:proof_prop3}.
+\end{IEEEproof}
+
+\subsection{Multicast Tree Pruning and Flow-Table Compression}
+\label{subsec:tcam}
+
+Along shortest-path distribution tree $\mathcal{T}_i(t) = (\mathcal{V}_i(t), \mathcal{E}_i(t))$ rooted at $v_{\text{src}}(i)$ spanning $\{v_{\text{eg}}(j) : j \in \mathcal{A}_i(t)\}$, switch $v \in \mathcal{V}_i(t)$ computes downstream maximum layer $k_i^{\max}(v,t) = \max_{j \in \operatorname{Desc}_i(v,t)} k_{i,j}(t)$, dropping layers $n > k_i^{\max}(v_{\text{src}}(i), t)$ at $v_{\text{src}}(i)$ and pruning branches $(v,w)$ whenever $n > k_i^{\max}(w,t)$. Exact OpenFlow~1.0+ matching requires $r_{v,i}^{\text{exact}}(t) = \mathbf{1}\{v \in \mathcal{V}_i(t)\}(1 + k_i^{\max}(v,t) + \mathbf{1}\{v = v_{\text{src}}(i)\})$ entries.
+
+\begin{proposition}[Logarithmic Flow-Rule Compression via Bitwise Port Masks]
+\label{prop:port_mask}
+Let repair layers share $\mathcal{M}_{i,\text{fec}}$ using contiguous UDP source ports $P_{\text{src},n} = P_{\text{base},i} + n - 1$, and let $0 < \kappa_1 < \dots < \kappa_{D_{v,i}(t)} = k_i^{\max}(v,t)$ denote distinct outgoing thresholds at switch $v \in \mathcal{V}_i(t)$. Aligning $P_{\text{base},i} \equiv 0 \pmod{2^{\lfloor \log_2 L_{\max,i} \rfloor + 1}}$ and ordering nested OpenFlow~1.3+ masked prefixes $[P_{\text{base},i}, P_{\text{base},i} + \kappa_d - 1]$ by descending priority reduces the rule count to
+\begin{equation}
+\label{eq:rules_aligned}
+r_{v,i}^{\text{align}}(t) = \mathbf{1}\bigl\{v \in \mathcal{V}_i(t)\bigr\} \left[ 1 + \mathbf{1}\bigl\{v = v_{\text{src}}(i)\bigr\} + \sum_{d=1}^{D_{v,i}(t)} \operatorname{popcount}(\kappa_d) \right],
+\end{equation}
+yielding switch table utilisation $\eta_v(t) = \bigl(r_{v,\text{ctrl}} + r_{v,\text{uc}}(t) + \sum_{i \in \mathcal{S}} r_{v,i}^{\text{align}}(t)\bigr) / C_v$.
+\end{proposition}
+\begin{IEEEproof}
+See Appendix~\ref{app:proof_prop4}. Algorithm~\ref{alg:wired_sdn} details the complete control and bitwise mask compilation loop.
+\end{IEEEproof}
+
+\begin{algorithm}[!t]
+\DontPrintSemicolon
+\SetAlgoLined
+\caption{Wired-SDN Multicast UDP Control and Aligned Port-Mask Compilation}
+\label{alg:wired_sdn}
+\KwIn{Graph $\mathcal{G}=(\mathcal{V},\mathcal{E})$, flows $\mathcal{S}$, aligned base ports $P_{\text{base},i}$, AP ports $\{v_{\text{eg}}(j), p_{\text{eg}}(j)\}_{j \in \mathcal{A}}$.}
+Update $\mathcal{U}_{i,j}(t_m)$, $\hat{l}_{u,i}(t_m)$, $\bar{e}_{i,j}(t_m)$, and conformal offsets $\Delta r_{i,j}(t_m)$ via~\eqref{eq:u_ij}, \eqref{eq:l_hat}--\eqref{eq:conformal_update}\;
+Select active layers $k_{i,j}(t_m)$ per AP $j$ via~\eqref{eq:k_qc} (Policy~A) or Proposition~\ref{prop:utility_solver} (Policy~B)\;
+\ForEach{flow $i \in \mathcal{S}$}{
+    \lIf{$\mathcal{A}_i(t_m) = \emptyset$}{install priority-10 drop rules at $v_{\text{src}}(i)$, clear $v \neq v_{\text{src}}(i)$, \textbf{continue}}
+    Compute tree $\mathcal{T}_i(t_m) = (\mathcal{V}_i, \mathcal{E}_i)$ and downstream maxima $k_i^{\max}(v,t_m)$ in post-order\;
+    \ForEach{switch $v \in \mathcal{V}_i$}{
+        Install base rule for $\mathcal{M}_{i,0}$ and extract sorted thresholds $\kappa_1 < \dots < \kappa_D = k_i^{\max}(v,t_m)$\;
+        \For{$d = 1$ \KwTo $D$}{
+            $\text{offset} \leftarrow 0$;\;
+            \For{$q = \lfloor \log_2 L_{\max,i} \rfloor + 1$ \KwTo $0$}{
+                \If{$(\kappa_d \gg q) \ \& \ 1 = 1$}{
+                    Install priority $(1000 - d)$ rule matching $\mathcal{M}_{i,\text{fec}}$ and \texttt{udp\_src}$=(P_{\text{base},i}+\text{offset},\, \text{\texttt{0xFFFF}}\oplus(2^q-1))$ forwarding to branches/APs with threshold $\ge \kappa_d$\;
+                    $\text{offset} \leftarrow \text{offset} + 2^q$\;
+                }
+            }
+        }
+        \lIf{$v = v_{\text{src}}(i)$}{install priority-10 wildcard drop rule on $\mathcal{M}_{i,\text{fec}}$}
+    }
+}
+\end{algorithm}
+
+\section{Stochastic Interference and Co-Channel Unicast Goodput Model}
+\label{sec:airtime_model}
+
+Exact symbol-quantised IEEE~802.11 PPDU durations ($\tau_{\text{bcn}}$, $\tau_{\text{RTS}}$, $\tau_{\text{CTS}}$, $\tau_{\text{ACK}}$, $\tau_{\text{BA}}$, $\tau_{\text{src},i}$, $\tau_{\text{fec},i}$, $\tau_{\text{fb,ppdu},u}$, and $\tau_{\text{data}}$) are defined in Appendix~\ref{app:framing}.
+
+\subsection{Alternating Renewal Interference and Channel Airtime Budget}
+\label{subsec:interference_budget}
+
+Let external interference $X(t) \in \{\text{OFF}, \text{ON}\}$ alternate between active bursts of mean $\bar{T}_{\text{on}} \ge 0$ and exponential idle gaps $T_{\text{off}} \sim \operatorname{Exp}(1/\bar{T}_{\text{off}})$ with duty cycle $d_{\text{int}} = \bar{T}_{\text{on}} / (\bar{T}_{\text{on}} + \bar{T}_{\text{off}}) \in [0, 1)$, and let $\chi_{\text{CCA}} = \mathbf{1}\{P_{\text{rx,int}}^{\text{AP}} \ge \Theta_{\text{CCA}}\} \in \{0, 1\}$.
+
+\begin{lemma}[Unified Interference Overlap Probability]
+\label{lem:overlap}
+The probability $P_{\text{ov}}(\tau) \in [0, 1)$ that a frame segment of duration $\tau > 0$ overlaps an active interference burst is $P_{\text{ov}}(\tau) = 0$ for $d_{\text{int}} = 0$ and, for $d_{\text{int}} \in (0, 1)$,
+\begin{equation}
+\label{eq:p_ov}
+P_{\text{ov}}(\tau) = 1 - (1 - d_{\text{int}})^{1 - \chi_{\text{CCA}}} \exp\!\left(-\frac{\tau}{\bar{T}_{\text{off}}}\right),
+\end{equation}
+yielding marginal receiver erasure rate $l_u(\tau, \text{MCS}) = (1 - P_{\text{ov}}(\tau))p_{\text{err},u}^{(0)}(\tau, \text{MCS}) + P_{\text{ov}}(\tau)p_{\text{err},u}^{(\text{int})}(\tau, \text{MCS})$.
+\end{lemma}
+\begin{IEEEproof}
+See Appendix~\ref{app:proof_lem1}.
+\end{IEEEproof}
+
+On channel $c$, CCA-blocked interference consumes $\rho_{\text{int}} = \chi_{\text{CCA}} d_{\text{int}}$ and periodic beacons consume $\rho_{\text{admin}} = \sum_{j \in \mathcal{A}_{\text{ch}}(c)} (\tau_{\text{PIFS}} + \tau_{\text{bcn}})/I_{b,j}$. With per-datagram multicast MAC overhead $\tau_{\text{mac,mc}} = \tau_{\text{SIFS}}$ (Mode~A DTIM/TXOP burst) or $\tau_{\text{AIFS,mc}} + \frac{CW_{\min,\text{mc}}}{2}\sigma$ (Mode~B EDCA), wired-SDN multicast airtime $\rho_{\text{mc}}^{\text{SDN}}(t)$, static non-SDN multicast airtime $\rho_{\text{mc}}^{\text{base}}$ ($r_{i,\text{static}} = r_i^*(l_{\text{static},i}; \epsilon_{\text{blk},i})$), consolidated uplink feedback airtime $\rho_{\text{fb}}^{\text{SDN}}(t)$ ($\tau_{\text{fb,vul},u}(t) = \tau_{\text{fb,ppdu},u}(t) + \tau_{\text{SIFS}} + \tau_{\text{ACK}}$, $\bar{M}_{\text{fb},u} = \sum_{r=0}^{N_{\text{retry}}} p_{f,\text{fb},u}^r$), and residual unicast airtime $\rho_{\text{uc}}(t)$ are
+\begin{align}
+\label{eq:rho_mc_sdn}
+\rho_{\text{mc}}^{\text{SDN}}(t) &= \sum_{j \in \mathcal{A}_{\text{mc}}(c)} \sum_{i \in \mathcal{S}_j(t)} \frac{K_{\text{pkt},i}(\tau_{\text{src},i} + \tau_{\text{mac,mc}}) + C_i(k_{i,j}(t))(\tau_{\text{fec},i} + \tau_{\text{mac,mc}})}{T_{w,i}}, \\
+\label{eq:rho_mc_base}
+\rho_{\text{mc}}^{\text{base}} &= |\mathcal{A}_{\text{mc}}(c)| \sum_{i \in \mathcal{S}} \frac{K_{\text{pkt},i}(\tau_{\text{src},i} + \tau_{\text{mac,mc}}) + r_{i,\text{static}}(\tau_{\text{fec},i} + \tau_{\text{mac,mc}})}{T_{w,i}}, \\
+\label{eq:rho_fb}
+\rho_{\text{fb}}^{\text{SDN}}(t) &= f_{\text{fb}} \sum_{j \in \mathcal{A}_{\text{mc}}(c)} \sum_{u \in \mathcal{U}_j(t)} \bar{M}_{\text{fb},u}\bigl(\tau_{\text{DIFS}} + \tau_{\text{fb,vul},u}(t)\bigr), \\
+\label{eq:rho_uc}
+\rho_{\text{uc}}(t) &= \max\bigl(0,\; 1 - \rho_{\text{int}} - \rho_{\text{admin}} - \rho_{\text{mc}}(t) - \rho_{\text{fb}}(t)\bigr).
+\end{align}
+
+\subsection{Renewal-Reward Unicast Goodput and Multi-Flow Scaling}
+\label{subsec:unicast}
+
+For a saturated co-channel unicast flow aggregating $B \ge 1$ subframes of UDP payload $S_{\text{uc}}$ bits at PHY rate $R_{\text{phy}}^{\text{uc}}$ with RTS/CTS flag $\chi_{\text{RTS}} \in \{0,1\}$, let $\tau_{\text{fail,hs}} = \tau_{\text{RTS}} + \tau_{\text{SIFS}} + \tau_{\text{CTS}}$, $\tau_{\text{succ}} = \chi_{\text{RTS}}(\tau_{\text{RTS}} + 2\tau_{\text{SIFS}} + \tau_{\text{CTS}}) + \tau_{\text{data}} + \tau_{\text{SIFS}} + \tau_{\text{BA}}$, $p_f = 1 - (1 - p_{\text{hs}})(1 - p_{\text{hdr}})(1 - p_{\text{all\_sub}})$, $\bar{\tau}_{\text{tx}} = p_{\text{hs}}\tau_{\text{fail,hs}} + (1 - p_{\text{hs}})\tau_{\text{succ}}$, and $CW_r = \min((CW_{\min} + 1)2^r - 1, CW_{\max})$.
+
+\begin{proposition}[Renewal-Reward Unicast A-MPDU Goodput]
+\label{prop:unicast}
+With attempt-weighted mean backoff $\bar{W}_{\text{uc}} = (\sum_{r=0}^{N_{\text{retry}}} p_f^r CW_r / 2) / (\sum_{r=0}^{N_{\text{retry}}} p_f^r)$ and protocol efficiency $\eta_{\text{uc}} = R_{\text{eff}}^{\text{uc}} / R_{\text{phy}}^{\text{uc}}$, expected achievable co-channel unicast goodput is $\mathbb{E}[BW_{\text{uc}}(t)] = \rho_{\text{uc}}(t) R_{\text{eff}}^{\text{uc}}$, where
+\begin{equation}
+\label{eq:r_eff}
+R_{\text{eff}}^{\text{uc}} = \frac{B \, S_{\text{uc}} (1 - p_{\text{hs}})(1 - p_{\text{hdr}})(1 - p_{\text{sub}})}{\tau_{\text{DIFS}} + \bar{\tau}_{\text{tx}} + \bar{W}_{\text{uc}}\,\sigma},
+\end{equation}
+yielding net reclaimed goodput $\Delta BW_{\text{uc}}(t) = [(\rho_{\text{mc}}^{\text{base}} - \rho_{\text{mc}}^{\text{SDN}}(t)) - \rho_{\text{fb}}^{\text{SDN}}(t)]\eta_{\text{uc}} R_{\text{phy}}^{\text{uc}}$.
+\end{proposition}
+\begin{IEEEproof}
+See Appendix~\ref{app:proof_prop5}.
+\end{IEEEproof}
+
+\begin{corollary}[Linear Multi-Flow Goodput Reclamation]
+\label{cor:scaling}
+For $|\mathcal{A}_{\text{mc}}(c)| = 1$ serving $S$ active homogeneous UDP flows ($T_w, K_{\text{pkt}}, \tau_{\text{fec}}$, unit layering, $r_{\text{SDN}} < r_{\text{static}}$) across disjoint cohorts of $U_0$ UEs per flow ($\tau_{\text{fb},0}$ per UE), reclaimed unicast goodput scales linearly as $\Delta BW_{\text{uc}}(S) = S\bigl[\frac{r_{\text{static}} - r_{\text{SDN}}}{T_w}(\tau_{\text{fec}} + \tau_{\text{mac,mc}}) - U_0 \tau_{\text{fb},0}\bigr]\eta_{\text{uc}} R_{\text{phy}}^{\text{uc}}$.
+\end{corollary}
+
+% ============================================================================
+\appendices
+% ============================================================================
+
+\section{Proof of Proposition~\ref{prop:gaussian_bound}}
+\label{app:proof_prop1}
+By~\eqref{eq:rq_fail}, $\delta_{0,i} \ge 1$ ensures $P_{\text{fail}}^{\text{RQ}}(\delta_{\text{sym}}) \le 10^{-2}\epsilon_{\text{blk},i}$ for $m \ge K_{\text{req},i} = K_{\text{pkt},i} + \delta_{0,i}/G_i$. Approximating $M_{\text{pkt}} \sim \operatorname{Binomial}(N_{\text{pkt}}, 1 - l)$ by $\mathcal{N}(N_{\text{pkt}}(1 - l), N_{\text{pkt}} l(1 - l))$ for $l \in (0,1)$ yields $(1 - l)u^2 - z_{1-\epsilon_{\text{blk},i}}\sqrt{l(1 - l)}\,u - K_{\text{req},i} \ge 0$ in $u = \sqrt{N_{\text{pkt}}} > 0$. Selecting the unique positive quadratic root $u_+$, squaring, rounding $N_{\text{pkt}}$ upward, subtracting $K_{\text{pkt},i}$, and capping at $R_{\max,i}$ establishes~\eqref{eq:r_tilde} (which also holds at $l = 0$). \hfill\IEEEQED
+
+\section{Proof of Proposition~\ref{prop:conformal_bound}}
+\label{app:proof_prop2}
+Let $\alpha_i = 1 - \gamma_i$. Because $\eta_{\text{up}} \ge \eta_{\text{dn}} > 0$, the unclipped step $\delta_m$ in~\eqref{eq:conformal_update} satisfies $\delta_m \ge \eta_{\text{dn}}(\bar{e}_{i,j}(t_m) - \alpha_i)$ for all $m$. Since $r_i^*(l; \epsilon_{\text{blk},i}) \ge 1$, any $\Delta r_{i,j}(t_m) > R_{\max,i} - 1$ gives $\lceil \Delta r_{i,j}(t_m) \rceil \ge R_{\max,i}$, forwarding all $R_{\max,i}$ repair datagrams and enforcing $\bar{e}_{i,j}(t_m) \le \alpha_i \implies \delta_m \le 0$; for $\Delta r_{i,j}(t_m) \le R_{\max,i} - 1$, $\eta_{\text{up}} \le 1$ implies $\Delta r_{i,j}(t_m) + \delta_m \le R_{\max,i}$. Thus upper clipping never activates, lower clipping only increases the iterate, and telescoping $\Delta r_{i,j}(t_{m+1}) - \Delta r_{i,j}(t_m) \ge \eta_{\text{dn}}(\bar{e}_{i,j}(t_m) - \alpha_i)$ over $m = 1, \dots, M$ bounded by $R_{\max,i} - (-r_{\text{trim},i})$ proves~\eqref{eq:outage_regret}. \hfill\IEEEQED
+
+\section{Proof of Proposition~\ref{prop:utility_solver}}
+\label{app:proof_prop3}
+When $\sum_i \Delta\rho_i(k_{i,j}^{\circ})$ lies within budget,~\eqref{eq:k_util} decouples across $i \in \mathcal{S}_j(t)$. When constrained,~\eqref{eq:k_util} is a Multiple-Choice Knapsack Problem; Andrew's monotone-chain Graham scan builds each flow's upper concave envelope over $k \in \{k_{\min,i}, \dots, k_{i,j}^{\circ}\}$ in $O(L_{\max,i})$ time, pruning non-concave sigmoidal interior points, and greedy selection by descending chord slope solves the LP relaxation within one stopping chord. \hfill\IEEEQED
+
+\section{Proof of Proposition~\ref{prop:port_mask}}
+\label{app:proof_prop4}
+With $P_{\text{base},i} \equiv 0 \pmod{2^{\lfloor \log_2 L_{\max,i} \rfloor + 1}}$, the lower $\lfloor \log_2 L_{\max,i} \rfloor + 1$ bits of $P_{\text{base},i}$ are zero, so prefix $[P_{\text{base},i}, P_{\text{base},i} + \kappa_d - 1]$ decomposes without left-boundary blocks into $\operatorname{popcount}(\kappa_d)$ dyadic blocks corresponding to the \texttt{1}-bits of $\kappa_d$. Descending priorities across $d = 1, \dots, D_{v,i}(t)$ isolate each threshold interval cleanly, yielding~\eqref{eq:rules_aligned}. \hfill\IEEEQED
+
+\section{IEEE 802.11 Framing Subroutines and Proofs of Lemma~\ref{lem:overlap} and Proposition~\ref{prop:unicast}}
+\label{app:framing}
+\label{app:proof_lem1}
+\label{app:proof_prop5}
+Legacy OFDM PPDUs occupy $\tau_{\text{ppdu}}^{\text{leg}}(L, R) = 20\,\mu\text{s} + 4\,\mu\text{s}\lceil(22 + L)/(4\,\mu\text{s}\cdot R)\rceil$ and 1-stream HT-Mixed PPDUs occupy $\tau_{\text{ppdu}}^{\text{HT}}(L, R) = 36\,\mu\text{s} + 4\,\mu\text{s}\lceil(22 + L)/(4\,\mu\text{s}\cdot R)\rceil$, with $L_{\text{mpdu}}(S_{\text{app}}) = S_{\text{app}} + 224 + L_{\text{oh,mac}}$ ($L_{\text{oh,mac}} \in \{288, 304\}$~bits) and $L_{\text{ampdu}}(B, S_{\text{uc}}) = (B - 1)(32 + 32\lceil L_{\text{mpdu}}(S_{\text{uc}})/32\rceil) + 32 + L_{\text{mpdu}}(S_{\text{uc}})$.
+
+For Lemma~\ref{lem:overlap}, stationary idle probability is $1 - d_{\text{int}}$; unconditioned initiation ($\chi_{\text{CCA}} = 0$) multiplies $(1 - d_{\text{int}})$ by memoryless residual idle survival $\exp(-\tau / \bar{T}_{\text{off}})$, whereas CCA-conditioned initiation ($\chi_{\text{CCA}} = 1$) starts inside $X(t_0) = \text{OFF}$ and survives with $\exp(-\tau / \bar{T}_{\text{off}})$, giving~\eqref{eq:p_ov}.
+
+For Proposition~\ref{prop:unicast}, stage-$r$ reach indicator $\mathbb{E}[I_r] = p_f^r$ gives expected renewal cycle duration $\mathbb{E}[T_{\text{cycle}}] = \sum_{r=0}^{N_{\text{retry}}} p_f^r (\tau_{\text{DIFS}} + \bar{\tau}_{\text{tx}} + \frac{CW_r}{2}\sigma)$ and, by linearity of expectation across $B$ subframes without independence assumptions, cycle reward $\mathbb{E}[S_{\text{reward}}] = B S_{\text{uc}}(1 - p_{\text{hs}})(1 - p_{\text{hdr}})(1 - p_{\text{sub}})\sum_{r=0}^{N_{\text{retry}}} p_f^r$. Taking $\mathbb{E}[S_{\text{reward}}]/\mathbb{E}[T_{\text{cycle}}]$ cancels $\sum_{r=0}^{N_{\text{retry}}} p_f^r$ and yields~\eqref{eq:r_eff}. \hfill\IEEEQED
+10. Complete Toolbox-Free MATLAB Reference Implementation
+Save the script below as wired_sdn_multicast_udp_model.m and run it directly in base MATLAB (it uses gammaln, betaln, and erfcinv so no paid add-on toolboxes are required). It implements the ubiquitous multicast UDP analytical model alongside Static, SAFEC (worst-UE IGMP union), Open-Loop Quantile, and Lagrangian Utility selection, generating four publication-grade validation plots corresponding to Task 2 of your development plan:
+Matlab
+function wired_sdn_multicast_udp_model()
+% WIRED_SDN_MULTICAST_UDP_MODEL
+% Complete toolbox-free analytical reference solver for Ubiquitous Multicast
+% UDP with Wired-SDN RaptorQ AL-FEC Layering over Non-SDN IEEE 802.11 APs.
+
+    clc; close all;
+
+    %% 1. Baseline Protocol & Ubiquitous UDP Flow Parameters (5 GHz 802.11n)
+    cfg.sigma      = 9e-6;
+    cfg.SIFS       = 16e-6;
+    cfg.PIFS       = 25e-6;
+    cfg.DIFS       = 34e-6;
+    cfg.I_b        = 20 * 1024e-6;     % 20 TU = 20.48 ms
+    cfg.N_AP       = 2;                % Co-channel APs (1 Multicast + 1 Unicast)
+    cfg.L_bcn      = 1976;             % Beacon MPDU bits
+    cfg.R_bcn      = 6e6;
+    cfg.R_ctrl     = 24e6;
+    cfg.R_mc       = 19.5e6;           % HT-MCS 2 (QPSK 3/4, 20 MHz)
+    cfg.R_uc       = 58.5e6;           % HT-MCS 6 (64-QAM 3/4, 20 MHz)
+    cfg.mac_mode   = 'DTIM_SIFS';      % 'DTIM_SIFS' (Mode A) or 'EDCA' (Mode B)
+
+    % Generic Multicast UDP Flow Profile (e.g., 1.84 Mbps UDP ADU stream)
+    cfg.T_w        = 0.200;            % 200 ms protection block window
+    cfg.G          = 7;                % 7 encoding symbols per UDP datagram
+    cfg.S_sym      = 1504;             % 188-byte symbol size (bits)
+    cfg.K_pkt      = 35;               % 35 source UDP datagrams per block
+    cfg.S_src      = cfg.G * cfg.S_sym + 96;   % Source UDP payload bits
+    cfg.S_fec      = cfg.G * cfg.S_sym + 144;  % Repair UDP payload bits
+    cfg.R_max      = 100;              % Max repair datagrams per block
+    cfg.eps_blk    = 1e-3;             % Target post-FEC block failure bound
+    cfg.gamma      = 0.95;             % 95th-percentile spatial SLA
+    cfg.l_static   = 0.40;             % Non-SDN static FEC benchmark
+
+    % Co-Channel Unicast A-MPDU & Consolidated Uplink Feedback Parameters
+    cfg.B          = 11;               % A-MPDU subframe aggregation depth
+    cfg.S_uc       = 1470 * 8;         % Unicast UDP payload bits
+    cfg.chi_rts    = 1;                % RTS/CTS enabled
+    cfg.CW_min     = 15;
+    cfg.CW_max     = 1023;
+    cfg.N_retry    = 5;
+    cfg.f_fb       = 0.1;              % 0.1 Hz consolidated UE feedback
+    cfg.S_fb_hdr   = 1600;             % Feedback header bits
+    cfg.S_fb_rec   = 600;              % Per-subscribed-flow feedback record bits
+
+    % Interference & 4-Tier Conducted Bench Receiver Erasure Profile (50 UEs)
+    cfg.T_cyc      = 10e-3;            % 10 ms mean ON+OFF renewal cycle
+    % 4-Tier spatial distribution: 20 Core, 18 Mid, 10 Outer, 2 Severe Outliers (4%)
+    % plus comparison with 4 Severe Outliers (8%) in Plot 2
+    cfg.ue_p0      = [zeros(1,20), 0.002*ones(1,18), 0.010*ones(1,10), 0.38*ones(1,2)];
+    cfg.ue_pint    = [0.02*ones(1,20), 0.35*ones(1,18), 0.65*ones(1,10), 0.98*ones(1,2)];
+    cfg.p_uc_0     = 0.001;
+    cfg.p_uc_int   = 0.85;
+    cfg.p_ctrl_int = 0.25;
+
+    %% 2. Plot 1: Exact Binomial-Tail vs Closed-Form Gaussian vs Naive Mean Sizing
+    loss_grid = 0.00 : 0.02 : 0.70;
+    r_exact   = zeros(size(loss_grid));
+    r_gauss   = zeros(size(loss_grid));
+    r_naive   = zeros(size(loss_grid));
+    fail_naive = zeros(size(loss_grid));
+
+    for idx = 1:numel(loss_grid)
+        l_val = loss_grid(idx);
+        r_exact(idx) = min_repair_binomial(cfg.K_pkt, cfg.G, l_val, cfg.eps_blk, cfg.R_max);
+        r_gauss(idx) = closed_form_repair_gaussian(cfg.K_pkt, cfg.G, l_val, cfg.eps_blk, cfg.R_max);
+        r_naive(idx) = min(cfg.R_max, ceil((cfg.K_pkt * cfg.G + 2) / (cfg.G * (1 - l_val))) - cfg.K_pkt);
+        fail_naive(idx) = block_fail_prob(cfg.K_pkt + r_naive(idx), l_val, cfg.K_pkt, cfg.G);
+    end
+
+    figure('Name', 'RaptorQ Block Sizing & Failure Audit', 'Color', 'w', 'Position', [100 100 960 400]);
+    subplot(1,2,1);
+    plot(loss_grid*100, r_exact, 'b-', 'LineWidth', 1.8); hold on;
+    plot(loss_grid*100, r_gauss, 'r--', 'LineWidth', 1.6);
+    plot(loss_grid*100, r_naive, 'k:', 'LineWidth', 1.5);
+    grid on; xlabel('Pre-FEC Datagram Erasure Rate (%)'); ylabel('Repair Datagrams per Block (r)');
+    title('Repair Sizing: Exact Binomial vs Closed-Form');
+    legend('Exact Binomial Eq. (6)', 'Gaussian Bound Eq. (7)', 'Naive Mean-Rate (E=2)', 'Location', 'northwest');
+
+    subplot(1,2,2);
+    semilogy(loss_grid*100, max(1e-8, fail_naive), 'k-o', 'LineWidth', 1.5, 'MarkerSize', 4); hold on;
+    semilogy(loss_grid*100, arrayfun(@(r,l) max(1e-8, block_fail_prob(cfg.K_pkt+r, l, cfg.K_pkt, cfg.G)), ...
+             r_exact, loss_grid), 'b-s', 'LineWidth', 1.5, 'MarkerSize', 4);
+    yline(cfg.eps_blk, 'r--', 'Target \epsilon_{blk} = 10^{-3}', 'LineWidth', 1.2);
+    grid on; xlabel('Pre-FEC Datagram Erasure Rate (%)'); ylabel('Post-FEC Block Failure Probability');
+    title('Finite-Block Failure Rate Comparison');
+    legend('Naive Mean-Rate Sizing', 'Binomial-Tail Sizing Eq. (6)', 'Location', 'southeast');
+
+    %% 3. Plot 2: Co-Channel Unicast Goodput vs Duty Cycle (Hidden-Node vs CCA)
+    d_grid = 0.00 : 0.05 : 0.70;
+    % Add 4 outliers (8% of 50 UEs) to expose SAFEC vs SDN Quantile/Utility
+    cfg_out = cfg;
+    cfg_out.ue_p0   = [zeros(1,20), 0.002*ones(1,18), 0.010*ones(1,8), 0.48*ones(1,4)];
+    cfg_out.ue_pint = [0.02*ones(1,20), 0.35*ones(1,18), 0.65*ones(1,8), 0.98*ones(1,4)];
+
+    bw_sdn_hid  = zeros(size(d_grid)); bw_base_hid = zeros(size(d_grid));
+    bw_safec_hid = zeros(size(d_grid)); bw_util_hid = zeros(size(d_grid));
+    bw_sdn_cca  = zeros(size(d_grid)); bw_base_cca = zeros(size(d_grid));
+
+    for idx = 1:numel(d_grid)
+        d = d_grid(idx);
+        res_h = eval_system_point(cfg_out, 1, d, 0); % Hidden-Node (chi_CCA = 0)
+        bw_sdn_hid(idx)   = res_h.BW_uc_QC_Mbps;
+        bw_util_hid(idx)  = res_h.BW_uc_Util_Mbps;
+        bw_safec_hid(idx) = res_h.BW_uc_SAFEC_Mbps;
+        bw_base_hid(idx)  = res_h.BW_uc_Base_Mbps;
+
+        res_c = eval_system_point(cfg_out, 1, d, 1); % Carrier-Sensed (chi_CCA = 1)
+        bw_sdn_cca(idx)   = res_c.BW_uc_QC_Mbps;
+        bw_base_cca(idx)  = res_c.BW_uc_Base_Mbps;
+    end
+
+    figure('Name', 'Co-Channel Unicast Goodput vs Interference', 'Color', 'w', 'Position', [120 120 960 400]);
+    subplot(1,2,1);
+    plot(d_grid*100, bw_util_hid, 'b-o', 'LineWidth', 1.7, 'MarkerSize', 4); hold on;
+    plot(d_grid*100, bw_sdn_hid,  'c--s', 'LineWidth', 1.6, 'MarkerSize', 4);
+    plot(d_grid*100, bw_safec_hid,'m-.^', 'LineWidth', 1.5, 'MarkerSize', 4);
+    plot(d_grid*100, bw_base_hid, 'k:d',  'LineWidth', 1.6, 'MarkerSize', 4);
+    grid on; xlabel('Interference Duty Cycle d_{int} (%)'); ylabel('Co-Channel Unicast Goodput (Mbps)');
+    title('Hidden-Node Regime (\chi_{CCA} = 0, S = 2 Flows)');
+    legend('SDN Utility (Policy B)', 'SDN Quantile (Policy A)', 'SAFEC (IGMP Worst-UE)', 'Static Non-SDN (40%)', 'Location', 'northeast');
+
+    subplot(1,2,2);
+    plot(d_grid*100, bw_sdn_cca,  'b-o', 'LineWidth', 1.7, 'MarkerSize', 4); hold on;
+    plot(d_grid*100, bw_base_cca, 'k:d', 'LineWidth', 1.6, 'MarkerSize', 4);
+    grid on; xlabel('Interference Duty Cycle d_{int} (%)'); ylabel('Co-Channel Unicast Goodput (Mbps)');
+    title('Carrier-Sensed Regime (\chi_{CCA} = 1)');
+    legend('Wired-SDN Adaptive', 'Static Non-SDN (40%)', 'Location', 'northeast');
+
+    %% 4. Plot 3: Multi-Flow Linear Goodput Reclamation & OpenFlow Port-Mask Compression
+    S_grid = 1:5;
+    gain_d0  = zeros(size(S_grid));
+    gain_d20 = zeros(size(S_grid));
+    gain_d40 = zeros(size(S_grid));
+    for idx = 1:numel(S_grid)
+        s_val = S_grid(idx);
+        r0  = eval_system_point(cfg, s_val, 0.00, 0);
+        r20 = eval_system_point(cfg, s_val, 0.20, 0);
+        r40 = eval_system_point(cfg, s_val, 0.40, 0);
+        gain_d0(idx)  = r0.BW_uc_QC_Mbps  - r0.BW_uc_Base_Mbps;
+        gain_d20(idx) = r20.BW_uc_QC_Mbps - r20.BW_uc_Base_Mbps;
+        gain_d40(idx) = r40.BW_uc_QC_Mbps - r40.BW_uc_Base_Mbps;
+    end
+
+    k_thresh = 1:100;
+    rules_of10    = 2 + k_thresh;
+    rules_aligned = 2 + arrayfun(@(k) sum(dec2bin(k) == '1'), k_thresh);
+
+    figure('Name', 'Multi-Flow Scaling & TCAM Compression', 'Color', 'w', 'Position', [140 140 960 400]);
+    subplot(1,2,1);
+    plot(S_grid, gain_d0,  'b-o', 'LineWidth', 1.7); hold on;
+    plot(S_grid, gain_d20, 'r-s', 'LineWidth', 1.7);
+    plot(S_grid, gain_d40, 'g-^', 'LineWidth', 1.7);
+    grid on; xlabel('Concurrent Multicast UDP Flows (S)'); ylabel('Reclaimed Unicast Goodput \DeltaBW_{uc} (Mbps)');
+    title('Corollary 1: Linear Multi-Flow Unicast Reclamation');
+    legend('d_{int} = 0%', 'd_{int} = 20%', 'd_{int} = 40%', 'Location', 'northwest');
+
+    subplot(1,2,2);
+    plot(k_thresh, rules_of10, 'k--', 'LineWidth', 1.6); hold on;
+    stairs(k_thresh, rules_aligned, 'b-', 'LineWidth', 1.6);
+    grid on; xlabel('Active FEC Layer Threshold \kappa'); ylabel('Switch Flow-Table Entries per Flow');
+    title('Proposition 3: Aligned Bitwise Port-Mask Compression');
+    legend('Exact Per-Layer Matching (OF 1.0)', 'Aligned Port-Mask Matching Eq. (21)', 'Location', 'northwest');
+end
+
+%% ========================================================================
+%  CORE ANALYTICAL SUBROUTINES (TOOLBOX-FREE)
+%% ========================================================================
+
+function t_ppdu = ppdu_leg(L_mpdu, R_phy)
+    t_ppdu = 20e-6 + 4e-6 * ceil((16 + L_mpdu + 6) / (R_phy * 4e-6));
+end
+
+function t_ppdu = ppdu_ht(L_psdu, R_phy_ht)
+    t_ppdu = 36e-6 + 4e-6 * ceil((16 + L_psdu + 6) / (R_phy_ht * 4e-6));
+end
+
+function p_fail = rq_fail_prob(delta_sym)
+    p_fail = ones(size(delta_sym));
+    pos = (delta_sym >= 0);
+    p_fail(pos) = 10.^(-2 * (delta_sym(pos) + 1));
+end
+
+function p_blk = block_fail_prob(N_pkt, l, K_pkt, G)
+    if l <= 0
+        p_blk = rq_fail_prob(G * (N_pkt - K_pkt));
+        return;
+    elseif l >= 1
+        p_blk = 1.0;
+        return;
+    end
+    m = 0:N_pkt;
+    log_pmf = gammaln(N_pkt + 1) - gammaln(m + 1) - gammaln(N_pkt - m + 1) ...
+              + m * log(1 - l) + (N_pkt - m) * log(l);
+    pmf = exp(log_pmf);
+    p_blk = sum(pmf .* rq_fail_prob(G * (m - K_pkt)));
+end
+
+function r_star = min_repair_binomial(K_pkt, G, l, eps_blk, R_max)
+    r_star = R_max;
+    for r = 0:R_max
+        if block_fail_prob(K_pkt + r, l, K_pkt, G) <= eps_blk
+            r_star = r;
+            return;
+        end
+    end
+end
+
+function r_tilde = closed_form_repair_gaussian(K_pkt, G, l, eps_blk, R_max)
+    delta_0 = max(1, ceil(-0.5 * log10(eps_blk)));
+    K_req   = K_pkt + delta_0 / G;
+    if l <= 0
+        r_tilde = min(R_max, ceil(K_req) - K_pkt);
+        return;
+    end
+    z = sqrt(2) * erfcinv(2 * eps_blk); % Exact standard normal inverse CDF
+    u_plus = (z * sqrt(l) + sqrt(z^2 * l + 4 * K_req)) / (2 * sqrt(1 - l));
+    r_tilde = min(R_max, ceil(u_plus^2) - K_pkt);
+end
+
+function p_ov = overlap_prob(tau, d_int, T_off, chi_cca)
+    if d_int <= 0
+        p_ov = 0;
+    else
+        p_ov = 1 - ((1 - d_int)^(1 - chi_cca)) * exp(-tau / T_off);
+    end
+end
+
+function res = eval_system_point(cfg, S_flows, d_int, chi_cca)
+    L_oh_ip = 224; L_mac_nonqos = 288; L_mac_qos = 304;
+    t_bcn  = ppdu_leg(cfg.L_bcn, cfg.R_bcn);
+    t_rts  = ppdu_leg(160, cfg.R_ctrl);
+    t_cts  = ppdu_leg(112, cfg.R_ctrl);
+    t_ack  = ppdu_leg(112, cfg.R_ctrl);
+    t_ba   = ppdu_leg(256, cfg.R_ctrl);
+
+    t_src  = ppdu_ht(cfg.S_src + L_oh_ip + L_mac_nonqos, cfg.R_mc);
+    t_fec  = ppdu_ht(cfg.S_fec + L_oh_ip + L_mac_nonqos, cfg.R_mc);
+    if strcmp(cfg.mac_mode, 'DTIM_SIFS')
+        t_mac_mc = cfg.SIFS;
+    else
+        t_mac_mc = cfg.DIFS + 0.5 * cfg.CW_min * cfg.sigma;
+    end
+
+    T_off = max(1e-9, cfg.T_cyc * (1 - d_int));
+    p_ov_mc = overlap_prob(t_src, d_int, T_off, chi_cca);
+    ue_losses = sort((1 - p_ov_mc) * cfg.ue_p0 + p_ov_mc * cfg.ue_pint);
+    M_ues = numel(ue_losses);
+
+    % 1. Policy A: Quantile-Conformal (Steady-State ECDF + Binomial Tail)
+    idx_q   = min(M_ues, max(1, ceil(cfg.gamma * M_ues)));
+    r_qc    = min_repair_binomial(cfg.K_pkt, cfg.G, ue_losses(idx_q), cfg.eps_blk, cfg.R_max);
+
+    % 2. Competing Baseline: SAFEC (Receiver-Driven IGMP Union = Max UE)
+    r_safec = min_repair_binomial(cfg.K_pkt, cfg.G, ue_losses(end), cfg.eps_blk, cfg.R_max);
+
+    % 3. Policy B: Lagrangian Airtime-Reliability Utility Selector (Proposition 5)
+    lambda_air = 8.0; % Marginal airtime trade-off weight (1/lambda_air airtime per rescued UE)
+    V_k = zeros(1, cfg.R_max + 1);
+    for r_cand = 0:cfg.R_max
+        psi_vec = 1 - arrayfun(@(lu) block_fail_prob(cfg.K_pkt + r_cand, lu, cfg.K_pkt, cfg.G), ue_losses);
+        dt_air  = (r_cand * (t_fec + t_mac_mc)) / cfg.T_w;
+        V_k(r_cand + 1) = M_ues * mean(psi_vec) - lambda_air * dt_air;
+    end
+    [~, best_idx] = max(V_k);
+    r_util = best_idx - 1;
+
+    % 4. Non-SDN Static Baseline
+    r_static = min_repair_binomial(cfg.K_pkt, cfg.G, cfg.l_static, cfg.eps_blk, cfg.R_max);
+
+    % Consolidated Uplink Feedback Airtime (Disjoint cohorts of M_ues per flow)
+    S_fb_payload = cfg.S_fb_hdr + 1 * cfg.S_fb_rec;
+    t_fb_vul = ppdu_ht(S_fb_payload + L_oh_ip + L_mac_qos, cfg.R_uc) + cfg.SIFS + t_ack;
+    p_ov_fb  = overlap_prob(t_fb_vul, d_int, T_off, chi_cca);
+    p_f_fb   = (1 - p_ov_fb) * cfg.ue_p0 + p_ov_fb * cfg.ue_pint;
+    m_fb_vec = arrayfun(@(pf) sum(pf .^ (0:cfg.N_retry)), p_f_fb);
+    rho_fb   = S_flows * cfg.f_fb * sum(m_fb_vec * (cfg.DIFS + t_fb_vul));
+
+    % Channel Airtime Fractions
+    rho_int   = chi_cca * d_int;
+    rho_admin = cfg.N_AP * (cfg.PIFS + t_bcn) / cfg.I_b;
+
+    mc_air = @(r_val) S_flows * (cfg.K_pkt * (t_src + t_mac_mc) + r_val * (t_fec + t_mac_mc)) / cfg.T_w;
+    rho_uc_qc    = max(0, 1 - rho_int - rho_admin - mc_air(r_qc)    - rho_fb);
+    rho_uc_util  = max(0, 1 - rho_int - rho_admin - mc_air(r_util)  - rho_fb);
+    rho_uc_safec = max(0, 1 - rho_int - rho_admin - mc_air(r_safec));
+    rho_uc_base  = max(0, 1 - rho_int - rho_admin - mc_air(r_static));
+
+    % Co-Channel Unicast Renewal-Reward A-MPDU Goodput
+    L_mpdu_uc = cfg.S_uc + L_oh_ip + L_mac_qos;
+    L_sub     = 32 + 32 * ceil(L_mpdu_uc / 32);
+    L_ampdu   = (cfg.B - 1) * L_sub + 32 + L_mpdu_uc;
+    t_data    = ppdu_ht(L_ampdu, cfg.R_uc);
+    t_fail_hs = t_rts + cfg.SIFS + t_cts;
+    t_succ    = cfg.chi_rts * (t_rts + 2*cfg.SIFS + t_cts) + t_data + cfg.SIFS + t_ba;
+
+    p_hs  = cfg.chi_rts * overlap_prob(t_fail_hs, d_int, T_off, chi_cca) * cfg.p_ctrl_int;
+    p_hdr = overlap_prob(36e-6 + cfg.SIFS + t_ba, d_int, T_off, chi_cca) * cfg.p_ctrl_int;
+    p_ov_sub = overlap_prob(L_sub / cfg.R_uc, d_int, T_off, chi_cca);
+    p_sub = (1 - p_ov_sub) * cfg.p_uc_0 + p_ov_sub * cfg.p_uc_int;
+
+    p_f = 1 - (1 - p_hs) * (1 - p_hdr) * (1 - p_sub^cfg.B);
+    t_tx_mean = p_hs * t_fail_hs + (1 - p_hs) * t_succ;
+
+    r_seq   = 0:cfg.N_retry;
+    cw_seq  = min((cfg.CW_min + 1) * (2 .^ r_seq) - 1, cfg.CW_max);
+    weights = p_f .^ r_seq;
+    W_uc    = sum(weights .* (cw_seq / 2)) / sum(weights);
+
+    R_eff_uc = (cfg.B * cfg.S_uc * (1 - p_hs) * (1 - p_hdr) * (1 - p_sub)) / ...
+               (cfg.DIFS + t_tx_mean + W_uc * cfg.sigma);
+
+    res.BW_uc_QC_Mbps    = (rho_uc_qc    * R_eff_uc) / 1e6;
+    res.BW_uc_Util_Mbps  = (rho_uc_util  * R_eff_uc) / 1e6;
+    res.BW_uc_SAFEC_Mbps = (rho_uc_safec * R_eff_uc) / 1e6;
+    res.BW_uc_Base_Mbps  = (rho_uc_base  * R_eff_uc) / 1e6;
+end
+
+
