@@ -2,3 +2,7 @@ __pycache__/
 *.pyc
 .vscode/
 
+.pytest_cache/
+**/.pytest_cache/
+physical_testbed/.venv/
+physical_testbed/build-*/

@@ -1,0 +1,3605 @@
+From 3ad7761a1e70d6eefc1f9b83042744eb0b5b1c5a Mon Sep 17 00:00:00 2001
+From: Matthew Robinson <m.robinson20@herts.ac.uk>
+Date: Mon, 14 Dec 2026 23:14:46 +0000
+Subject: [PATCH] Commit NS-3 v3 scoped Journal 1 SDN-WiFi multicast FEC
+ upgrades
+
+---
+ .../examples/run-journal1-experiment.cc       | 259 ++++++-
+ .../model/fec-block-codec.cc                  | 163 +++++
+ .../sdn-multicast-fec/model/fec-block-codec.h |  43 ++
+ .../model/fec-common-types.h                  |  34 +-
+ .../model/fec-tx-and-labeller.cc              | 335 +++++++--
+ .../model/fec-tx-and-labeller.h               |  38 +-
+ .../model/nonsdn-l2-switch-and-baselines.cc   | 161 +++++
+ .../model/nonsdn-l2-switch-and-baselines.h    |  32 +-
+ .../model/nonsdn-wifi-ap-helper.cc            | 466 ++++++++++---
+ .../model/nonsdn-wifi-ap-helper.h             |  12 +-
+ .../model/sdn-fec-controller.cc               |  14 +
+ .../model/sdn-fec-controller.h                |   1 +
+ .../model/telemetry-and-metrics.cc            |  33 +-
+ .../model/telemetry-and-metrics.h             |  16 +
+ .../model/topology-builder.cc                 |  93 ++-
+ .../model/topology-builder.h                  |   4 +
+ .../model/ue-fec-rx-and-mobility.cc           | 101 ++-
+ .../model/ue-fec-rx-and-mobility.h            |   4 +
+ .../sdn-multicast-fec/model/wire-headers.cc   |  47 +-
+ .../sdn-multicast-fec/model/wire-headers.h    |  12 +-
+ .../test/sdn-multicast-fec-test-suite.cc      | 656 ++++++++++++++++++
+ 21 files changed, 2260 insertions(+), 264 deletions(-)
+
+diff --git a/contrib/sdn-multicast-fec/examples/run-journal1-experiment.cc b/contrib/sdn-multicast-fec/examples/run-journal1-experiment.cc
+index d61a38d..43dd4d8 100644
+--- a/contrib/sdn-multicast-fec/examples/run-journal1-experiment.cc
++++ b/contrib/sdn-multicast-fec/examples/run-journal1-experiment.cc
+@@ -59,10 +59,18 @@ ParsePolicyMode(const std::string& policyStr)
+     {
+         return ControlPolicyMode::NONSDN_N1_STATIC_DUMB_L2;
+     }
++    if (policyStr == "nonsdn_n1_igmp_static")
++    {
++        return ControlPolicyMode::NONSDN_N1_STATIC_IGMP_L2;
++    }
+     if (policyStr == "nonsdn_n2_e2e_sender")
+     {
+         return ControlPolicyMode::NONSDN_N2_IGMP_E2E_SENDER;
+     }
++    if (policyStr == "nonsdn_n2plus_smart_tx")
++    {
++        return ControlPolicyMode::NONSDN_N2PLUS_SMART_TX_IGMP;
++    }
+     if (policyStr == "nonsdn_n3_safec_igmp")
+     {
+         return ControlPolicyMode::NONSDN_N3_IGMP_SAFEC_LAYERED;
+@@ -99,7 +107,9 @@ bool
+ IsNonSdnPolicy(ControlPolicyMode mode)
+ {
+     return mode == ControlPolicyMode::NONSDN_N1_STATIC_DUMB_L2 ||
++           mode == ControlPolicyMode::NONSDN_N1_STATIC_IGMP_L2 ||
+            mode == ControlPolicyMode::NONSDN_N2_IGMP_E2E_SENDER ||
++           mode == ControlPolicyMode::NONSDN_N2PLUS_SMART_TX_IGMP ||
+            mode == ControlPolicyMode::NONSDN_N3_IGMP_SAFEC_LAYERED ||
+            mode == ControlPolicyMode::NONSDN_N4_IGMP_AP_M2U;
+ }
+@@ -375,6 +385,60 @@ TopologyPresetToString(TopologyPreset preset)
+     return "T1";
+ }
+ 
++AdminCodecPolicy
++ParseAdminCodecPolicy(const std::string& policyStr)
++{
++    if (policyStr == "auto")
++    {
++        return AdminCodecPolicy::AUTO_EWMA_SWITCH;
++    }
++    if (policyStr == "hard_rs256")
++    {
++        return AdminCodecPolicy::HARD_RS_256;
++    }
++    if (policyStr == "hard_rq")
++    {
++        return AdminCodecPolicy::HARD_RQ;
++    }
++    NS_FATAL_ERROR("Unknown --adminCodecPolicy value: " << policyStr);
++    return AdminCodecPolicy::AUTO_EWMA_SWITCH;
++}
++
++WifiStandardMode
++ParseWifiStandardMode(const std::string& stdStr)
++{
++    if (stdStr == "v2_default")
++    {
++        return WifiStandardMode::WIFI_V2_DEFAULT_80211N;
++    }
++    if (stdStr == "11a_1x1")
++    {
++        return WifiStandardMode::WIFI_80211A_1X1;
++    }
++    if (stdStr == "11n_1x1")
++    {
++        return WifiStandardMode::WIFI_80211N_1X1;
++    }
++    if (stdStr == "11n_2x2")
++    {
++        return WifiStandardMode::WIFI_80211N_2X2;
++    }
++    if (stdStr == "11ac_2x2")
++    {
++        return WifiStandardMode::WIFI_80211AC_2X2;
++    }
++    if (stdStr == "11ax_2x2")
++    {
++        return WifiStandardMode::WIFI_80211AX_2X2;
++    }
++    if (stdStr == "11ax_4x4")
++    {
++        return WifiStandardMode::WIFI_80211AX_4X4;
++    }
++    NS_FATAL_ERROR("Unknown --wifiStandard value: " << stdStr);
++    return WifiStandardMode::WIFI_V2_DEFAULT_80211N;
++}
++
+ } // namespace
+ 
+ int
+@@ -462,6 +526,7 @@ main(int argc, char* argv[])
+     bool enableWmmMac = false;
+     bool enableCoHostedUnicast = false;
+     uint32_t numCoHostedTcpClients = 0;
++    bool coHostedAllAps = false;
+     uint8_t ipDscp = 0;
+     bool causalPacing = false;
+ 
+@@ -505,6 +570,19 @@ main(int argc, char* argv[])
+     double igmpGroupTimeoutSec = 260.0;
+     double silentStopUeSec = -1.0;
+ 
++    // v3 Option B Multi-Codec, VBR-3 Coalescing, Live Traffic Shift, Multi-Std Wi-Fi & TIA-942
++    bool enableOptionB = false;
++    std::string adminCodecPolicyStr = "auto";
++    uint16_t vbr3PackFactor = 1;
++    double vbrPeakToMean = 1.0;
++    bool vbrMaxPadVbr1 = false;
++    double liveShiftSec = -1.0;
++    uint16_t liveShiftKPkt = 0;
++    uint16_t liveShiftRMax = 0;
++    double liveShiftBackSec = -1.0;
++    std::string wifiStandardStr = "v2_default";
++    bool tia942Wired = false;
++
+     CommandLine cmd(__FILE__);
+     cmd.AddValue("exp",
+                  "Preset scenario (exp1_duty_sweep | exp1_thesis_1to4_streams | exp2_udp_archetypes "
+@@ -512,8 +590,8 @@ main(int argc, char* argv[])
+                  exp);
+     cmd.AddValue("policy",
+                  "Control policy (policy_a | open_loop | policy_b_mckp | cg_qc | nonsdn_n1_static | "
+-                 "nonsdn_n2_e2e_sender | nonsdn_n3_safec_igmp | nonsdn_n4_ap_m2u | "
+-                 "sdn_edge_only | sdn_safec | ered | step_rule)",
++                 "nonsdn_n1_igmp_static | nonsdn_n2_e2e_sender | nonsdn_n2plus_smart_tx | "
++                 "nonsdn_n3_safec_igmp | nonsdn_n4_ap_m2u | sdn_edge_only | sdn_safec | ered | step_rule)",
+                  policy);
+     cmd.AddValue("m2uAutoRate", "Enable MinstrelHt auto-rate for Non-SDN N4 M2U APs", m2uAutoRate);
+     cmd.AddValue("compression",
+@@ -646,6 +724,24 @@ main(int argc, char* argv[])
+     cmd.AddValue("obssUsePareto", "Use Pareto ON/OFF bursts for OBSS traffic", obssUsePareto);
+     cmd.AddValue("igmpGroupTimeoutSec", "RFC 2236/4541 IGMP group timeout [s] on NonSdnL2Switch", igmpGroupTimeoutSec);
+     cmd.AddValue("silentStopUeSec", "Schedule silent UE departure (no IGMP Leave) at [s] (<0 off)", silentStopUeSec);
++
++    // v3 CLI flags
++    cmd.AddValue("enableOptionB", "Enable Option B 2-bit codecId + live EWMA RS256<->RQ switching", enableOptionB);
++    cmd.AddValue("adminCodecPolicy", "Admin Option B codec policy (auto | hard_rs256 | hard_rq)", adminCodecPolicyStr);
++    cmd.AddValue("vbr3PackFactor", "VBR-3 fixed-symbol chunk+pack coalescing factor m_pack >= 1", vbr3PackFactor);
++    cmd.AddValue("vbrPeakToMean", "VBR ADU peak-to-mean ratio >= 1.0", vbrPeakToMean);
++    cmd.AddValue("vbrMaxPadVbr1", "Use VBR-1 max-pad comparator instead of VBR-3 chunk+pack", vbrMaxPadVbr1);
++    cmd.AddValue("liveShiftSec", "Schedule live mid-sim K_pkt/R_max traffic shift at [s] (<0 off)", liveShiftSec);
++    cmd.AddValue("liveShiftKPkt", "Target K_pkt for live mid-sim traffic shift", liveShiftKPkt);
++    cmd.AddValue("liveShiftRMax", "Optional target R_max for live mid-sim traffic shift (0=keep)", liveShiftRMax);
++    cmd.AddValue("liveShiftBackSec", "Optional time [s] to shift K_pkt/R_max back to initial values", liveShiftBackSec);
++    cmd.AddValue("wifiStandard",
++                 "Wi-Fi PHY/MAC standard (v2_default | 11a_1x1 | 11n_1x1 | 11n_2x2 | 11ac_2x2 | 11ax_2x2 | 11ax_4x4)",
++                 wifiStandardStr);
++    cmd.AddValue("tia942Wired", "Use TIA-942 Campus 10G/4.5-12.5us wired profile on T2/T3", tia942Wired);
++    cmd.AddValue("coHostedAllAps",
++                 "Install co-hosted multi-client TCP unicast STAs across all APs instead of only AP1",
++                 coHostedAllAps);
+     cmd.Parse(argc, argv);
+     if (!outputDirAlias.empty())
+     {
+@@ -663,6 +759,8 @@ main(int argc, char* argv[])
+     const RuleCompressionMode compMode = ParseCompressionMode(compression);
+     const MulticastMacMode parsedMcMacMode = ParseMcMacMode(mcMacMode);
+     const FecCodecMode codecMode = ParseCodecMode(codecModeStr);
++    const AdminCodecPolicy parsedAdminCodecPolicy = ParseAdminCodecPolicy(adminCodecPolicyStr);
++    const WifiStandardMode parsedWifiStandard = ParseWifiStandardMode(wifiStandardStr);
+ 
+     // Resolve preset-specific defaults for any parameters left at sentinel values
+     std::string resolvedTopo = topo;
+@@ -845,6 +943,16 @@ main(int argc, char* argv[])
+         fc.ipDscp = ipDscp;
+         fc.senderMode1Cooperative = senderMode1;
+         fc.senderMode1Headroom = senderMode1Headroom;
++        fc.enableOptionBCodecId = enableOptionB;
++        fc.adminCodecPolicy = parsedAdminCodecPolicy;
++        fc.vbr3PackFactor = std::max<uint16_t>(1, vbr3PackFactor);
++        fc.vbrPeakToMeanRatio = std::max(1.0, vbrPeakToMean);
++        fc.vbrUseMaxPadVbr1 = vbrMaxPadVbr1;
++        if (liveShiftSec > 0.0 && liveShiftKPkt > 0)
++        {
++            fc.hdrSrcBits = 128U;
++            fc.hdrFecBits = 128U;
++        }
+         flows.push_back(fc);
+     }
+ 
+@@ -861,6 +969,8 @@ main(int argc, char* argv[])
+         (!isNonSdn) && (enableManagementLinks || useTcpCtrlSync || senderMode1);
+     topoCfg.northboundDelayMs = northboundDelayMs;
+     topoCfg.igmpGroupTimeoutSec = igmpGroupTimeoutSec;
++    topoCfg.wifiStandard = parsedWifiStandard;
++    topoCfg.useTia942CampusWiredProfile = tia942Wired;
+ 
+     if (resolvedTopo == "T2")
+     {
+@@ -926,12 +1036,15 @@ main(int argc, char* argv[])
+         ap.m2uUseAutoRate = m2uAutoRate;
+         ap.useStandardWmmMac = enableWmmMac;
+         ap.enableCoHostedUnicastAmpdu = enableCoHostedUnicast;
++        ap.wifiStandard = topoCfg.wifiStandard;
+     }
+ 
+     topoCfg.unicastSpec.enabled = unicastEnabled;
++    topoCfg.createDedicatedCoHostedUnicastServer = (numCoHostedTcpClients > 0 && !unicastEnabled);
+     topoCfg.unicastSpec.ucDataMode = ucMcs;
+     topoCfg.unicastSpec.ampduSubframes = ampduB;
+     topoCfg.unicastSpec.enableRtsCts = rtsCts;
++    topoCfg.unicastSpec.wifiStandard = topoCfg.wifiStandard;
+     if (ampduB <= 1)
+     {
+         topoCfg.unicastSpec.enableBlockAck = false;
+@@ -1217,7 +1330,8 @@ main(int argc, char* argv[])
+     {
+         Ptr<UbiquitousUdpFecSenderApp> txApp = CreateObject<UbiquitousUdpFecSenderApp>();
+         uint16_t capOverride = 0xFFFF;
+-        if (policyMode == ControlPolicyMode::NONSDN_N1_STATIC_DUMB_L2)
++        if (policyMode == ControlPolicyMode::NONSDN_N1_STATIC_DUMB_L2 ||
++            policyMode == ControlPolicyMode::NONSDN_N1_STATIC_IGMP_L2)
+         {
+             capOverride = fc.rStatic;
+         }
+@@ -1234,10 +1348,30 @@ main(int argc, char* argv[])
+                          safecMode,
+                          capOverride,
+                          1.0);
+-        if (codecMode == FecCodecMode::GF256_BYTE_ACCURATE_CAUCHY)
++        if (enableOptionB)
++        {
++            if (fc.adminCodecPolicy == AdminCodecPolicy::HARD_RS_256 &&
++                codecMode == FecCodecMode::GF256_BYTE_ACCURATE_CAUCHY)
++            {
++                txApp->SetCodec(Create<Gf256CauchyBlockCodec>());
++            }
++            else
++            {
++                txApp->SetCodec(Create<OptionBDualBlockCodec>());
++            }
++        }
++        else if (codecMode == FecCodecMode::GF256_BYTE_ACCURATE_CAUCHY)
+         {
+             txApp->SetCodec(Create<Gf256CauchyBlockCodec>());
+         }
++        if (liveShiftSec > 0.0 && liveShiftKPkt > 0)
++        {
++            txApp->ScheduleLiveTrafficShift(Seconds(liveShiftSec), liveShiftKPkt, liveShiftRMax);
++            if (liveShiftBackSec > liveShiftSec)
++            {
++                txApp->ScheduleLiveTrafficShift(Seconds(liveShiftBackSec), fc.kPkt, fc.rMax);
++            }
++        }
+         if (senderMode1)
+         {
+             txApp->EnableNorthboundControlSocket(DEFAULT_NORTHBOUND_CAP_PORT);
+@@ -1248,12 +1382,43 @@ main(int argc, char* argv[])
+         senderAppsMap[fc.flowId] = txApp;
+     }
+ 
+-    // In Benchmark N2, attach NonSdnSenderFecAdapter to TelemetryServerApp
++    if (controller != nullptr && liveShiftSec > 0.0 && liveShiftKPkt > 0)
++    {
++        for (const auto& fc : flows)
++        {
++            const uint16_t flowId = fc.flowId;
++            const uint16_t origKPkt = fc.kPkt;
++            Simulator::Schedule(Seconds(liveShiftSec), [controller, flowId, liveShiftKPkt]() {
++                controller->UpdateFlowKPkt(flowId, liveShiftKPkt);
++            });
++            if (liveShiftBackSec > liveShiftSec)
++            {
++                Simulator::Schedule(Seconds(liveShiftBackSec), [controller, flowId, origKPkt]() {
++                    controller->UpdateFlowKPkt(flowId, origKPkt);
++                });
++            }
++        }
++    }
++
++    // In Benchmarks N2 and N2+, attach NonSdnSenderFecAdapter to TelemetryServerApp
+     Ptr<NonSdnSenderFecAdapter> nonSdnAdapter = nullptr;
+-    if (policyMode == ControlPolicyMode::NONSDN_N2_IGMP_E2E_SENDER)
++    if (policyMode == ControlPolicyMode::NONSDN_N2_IGMP_E2E_SENDER ||
++        policyMode == ControlPolicyMode::NONSDN_N2PLUS_SMART_TX_IGMP)
+     {
+         nonSdnAdapter = CreateObject<NonSdnSenderFecAdapter>();
+         nonSdnAdapter->Configure(flows, senderAppsMap, kappaConf, 8.0);
++        if (policyMode == ControlPolicyMode::NONSDN_N2PLUS_SMART_TX_IGMP)
++        {
++            nonSdnAdapter->ConfigureV3SmartTx(true,
++                                              epochSec,
++                                              holdSec,
++                                              decayT90Sec,
++                                              useWilks,
++                                              useBurstRank,
++                                              fbSampleProb,
++                                              etaUpScale,
++                                              deltaLCpMin);
++        }
+         telemetrySrv->SetNonSdnSenderAdapter(nonSdnAdapter);
+     }
+ 
+@@ -1275,7 +1440,7 @@ main(int argc, char* argv[])
+         metrics->SetWiredEdges(topoBuilt.wiredEdges);
+     }
+ 
+-    InstalledMultiClientUnicast coHostedUnicast;
++    std::vector<InstalledMultiClientUnicast> coHostedUnicasts;
+     if (numCoHostedTcpClients > 0 && !topoBuilt.installedAps.empty())
+     {
+         Ptr<Node> ucSrvNode = (topoBuilt.unicastServerNodes.GetN() > 0)
+@@ -1285,25 +1450,37 @@ main(int argc, char* argv[])
+                                   ? Ipv4Address("10.1.0.50")
+                                   : (topoBuilt.senderIps.empty() ? Ipv4Address("10.1.0.1")
+                                                                  : topoBuilt.senderIps[0]);
+-        Vector ap1Pos = apPositions.empty() ? Vector(0.0, 0.0, 3.0) : apPositions[0];
+-        uint16_t ap1Chan = topoBuilt.installedAps[0].channelNum;
+-        coHostedUnicast = NonSdnWifiApHelper::InstallCoHostedMultiClientUnicast(
+-            ucSrvNode,
+-            ucSrvIp,
+-            numCoHostedTcpClients,
+-            ap1Pos,
+-            ap1Chan,
+-            topoBuilt.spectrumChannel,
+-            "SDN-Multicast-SSID",
+-            7100,
+-            7200,
+-            "10.1.240.",
+-            1,
+-            Seconds(1.0),
+-            Seconds(simSec),
+-            true,
+-            0.05);
+-        metrics->AddCoHostedUnicastSinks(coHostedUnicast.tcpSinks);
++        const size_t apLimit = coHostedAllAps ? topoBuilt.installedAps.size() : 1U;
++        for (size_t j = 0; j < apLimit; ++j)
++        {
++            if (1U + 16U * j + numCoHostedTcpClients > 250U)
++            {
++                break;
++            }
++            const Vector apPos =
++                (j < apPositions.size()) ? apPositions[j] : Vector(0.0, 0.0, 3.0);
++            const uint16_t apChan = topoBuilt.installedAps[j].channelNum;
++            InstalledMultiClientUnicast inst =
++                NonSdnWifiApHelper::InstallCoHostedMultiClientUnicast(
++                    ucSrvNode,
++                    ucSrvIp,
++                    numCoHostedTcpClients,
++                    apPos,
++                    apChan,
++                    topoBuilt.spectrumChannel,
++                    "SDN-Multicast-SSID",
++                    static_cast<uint16_t>(7100U + 20U * j),
++                    static_cast<uint16_t>(7200U + 20U * j),
++                    "10.1.240.",
++                    static_cast<uint8_t>(1U + 16U * j),
++                    Seconds(1.0),
++                    Seconds(simSec),
++                    true,
++                    0.05,
++                    topoCfg.wifiStandard);
++            metrics->AddCoHostedUnicastSinks(inst.tcpSinks);
++            coHostedUnicasts.push_back(inst);
++        }
+     }
+ 
+     // 12. Install UE Stack, AL-FEC Decoder & In-Band Feedback Clients
+@@ -1316,6 +1493,7 @@ main(int argc, char* argv[])
+     // Disable application feedback in pure L2/M2U/SAFEC non-SDN benchmarks where uplink feedback is unused
+     const double effectiveFbProb =
+         (policyMode == ControlPolicyMode::NONSDN_N1_STATIC_DUMB_L2 ||
++         policyMode == ControlPolicyMode::NONSDN_N1_STATIC_IGMP_L2 ||
+          policyMode == ControlPolicyMode::NONSDN_N3_IGMP_SAFEC_LAYERED ||
+          policyMode == ControlPolicyMode::NONSDN_N4_IGMP_AP_M2U)
+             ? 0.0
+@@ -1454,13 +1632,16 @@ main(int argc, char* argv[])
+     Simulator::Stop(Seconds(simSec));
+     Simulator::Run();
+ 
+-    if (coHostedUnicast.stats)
++    for (const auto& inst : coHostedUnicasts)
+     {
+-        for (double delayMs : coHostedUnicast.stats->probeDelaysMs)
++        if (inst.stats)
+         {
+-            if (delayMs >= 0.0)
++            for (double delayMs : inst.stats->probeDelaysMs)
+             {
+-                metrics->RecordUnicastPacketDelayNs(static_cast<uint64_t>(delayMs * 1e6));
++                if (delayMs >= 0.0)
++                {
++                    metrics->RecordUnicastPacketDelayNs(static_cast<uint64_t>(delayMs * 1e6));
++                }
+             }
+         }
+     }
+@@ -1473,6 +1654,16 @@ main(int argc, char* argv[])
+         metrics->SetControlPlaneTrafficBytes(ctrlPlaneBytes);
+     }
+ 
++    for (const auto& kv : senderAppsMap)
++    {
++        if (kv.second)
++        {
++            metrics->RecordSenderCodecStats(kv.second->GetCodecSwitchCount(),
++                                            kv.second->GetRs256BlocksEmitted(),
++                                            kv.second->GetRqBlocksEmitted());
++        }
++    }
++
+     std::error_code ec;
+     std::filesystem::create_directories(outDir, ec);
+     const SimulationSummaryMetrics summary = metrics->FinalizeAndExportCsv(outDir, runTag);
+@@ -1573,7 +1764,13 @@ main(int argc, char* argv[])
+               << "\"meanTargetRepairPkts\":" << meanTargetRepairPkts << ","
+               << "\"meanProvisionedRepairPkts\":" << meanProvisionedRepairPkts << ","
+               << "\"meanOverprovisionedRepairPkts\":" << meanOverprovisionedRepairPkts << ","
+-              << "\"meanAbsProvisioningErrorPkts\":" << meanAbsProvisioningErrorPkts << "}" << std::endl;
++              << "\"meanAbsProvisioningErrorPkts\":" << meanAbsProvisioningErrorPkts << ","
++              << "\"multicastP50AduDelayMs\":" << summary.multicastP50AduDelayMs << ","
++              << "\"multicastP95AduDelayMs\":" << summary.multicastP95AduDelayMs << ","
++              << "\"multicastP99AduDelayMs\":" << summary.multicastP99AduDelayMs << ","
++              << "\"codecSwitchCount\":" << summary.codecSwitchCount << ","
++              << "\"rs256BlocksEmitted\":" << summary.rs256BlocksEmitted << ","
++              << "\"rqBlocksEmitted\":" << summary.rqBlocksEmitted << "}" << std::endl;
+ 
+     Simulator::Destroy();
+     return 0;
+diff --git a/contrib/sdn-multicast-fec/model/fec-block-codec.cc b/contrib/sdn-multicast-fec/model/fec-block-codec.cc
+index 8ff2208..4cb3944 100644
+--- a/contrib/sdn-multicast-fec/model/fec-block-codec.cc
++++ b/contrib/sdn-multicast-fec/model/fec-block-codec.cc
+@@ -350,5 +350,168 @@ Gf256CauchyBlockCodec::EvaluateBlockRecovery(uint32_t distinctRxSymbols,
+     return distinctRxSymbols >= kSymRequired;
+ }
+ 
++bool
++Gf256CauchyBlockCodec::EvaluateRs256SubBlockRecovery(uint32_t distinctRxSymbols,
++                                                     uint32_t kSymRequired,
++                                                     uint32_t maxTotalSymInBlock,
++                                                     uint16_t rsMaxN,
++                                                     Ptr<UniformRandomVariable> rng)
++{
++    if (kSymRequired == 0U)
++    {
++        return true;
++    }
++    if (distinctRxSymbols < kSymRequired)
++    {
++        return false;
++    }
++    if (rsMaxN == 0U || maxTotalSymInBlock <= static_cast<uint32_t>(rsMaxN))
++    {
++        return distinctRxSymbols >= kSymRequired;
++    }
++
++    const uint32_t bSub =
++        static_cast<uint32_t>(std::ceil(static_cast<double>(maxTotalSymInBlock) /
++                                        static_cast<double>(rsMaxN)));
++    if (bSub <= 1U)
++    {
++        return distinctRxSymbols >= kSymRequired;
++    }
++
++    const uint32_t mSelect = std::min(distinctRxSymbols, maxTotalSymInBlock);
++    if (mSelect < kSymRequired)
++    {
++        return false;
++    }
++
++    std::vector<uint32_t> rxSub(bSub, 0U);
++    if (!rng)
++    {
++        const uint32_t rxBase = mSelect / bSub;
++        const uint32_t rxRem  = mSelect % bSub;
++        for (uint32_t b = 0; b < bSub; ++b)
++        {
++            rxSub[b] = rxBase + ((b < rxRem) ? 1U : 0U);
++        }
++    }
++    else
++    {
++        uint32_t remToSelect = mSelect;
++        uint32_t remTotal    = maxTotalSymInBlock;
++        for (uint32_t pos = 0; pos < maxTotalSymInBlock && remToSelect > 0U; ++pos)
++        {
++            if (remToSelect >= remTotal)
++            {
++                ++rxSub[pos % bSub];
++                --remToSelect;
++            }
++            else
++            {
++                const double u = rng->GetValue(0.0, 1.0);
++                if (u * static_cast<double>(remTotal) < static_cast<double>(remToSelect))
++                {
++                    ++rxSub[pos % bSub];
++                    --remToSelect;
++                }
++            }
++            --remTotal;
++        }
++    }
++
++    const uint32_t kBase = kSymRequired / bSub;
++    const uint32_t kRem  = kSymRequired % bSub;
++    for (uint32_t b = 0; b < bSub; ++b)
++    {
++        const uint32_t kReqB = kBase + ((b < kRem) ? 1U : 0U);
++        if (rxSub[b] < kReqB)
++        {
++            return false;
++        }
++    }
++    return true;
++}
++
++OptionBDualBlockCodec::OptionBDualBlockCodec()
++    : m_rqCodec(FecCodecMode::RFC6330_SYMBOL_ACCURATE_KERNEL)
++{
++}
++
++bool
++OptionBDualBlockCodec::EvaluateRs256SubBlockRecovery(uint32_t distinctRxSymbols,
++                                                     uint32_t kSymRequired,
++                                                     uint32_t maxTotalSymInBlock,
++                                                     uint16_t rsMaxN,
++                                                     Ptr<UniformRandomVariable> rng)
++{
++    return Gf256CauchyBlockCodec::EvaluateRs256SubBlockRecovery(
++        distinctRxSymbols, kSymRequired, maxTotalSymInBlock, rsMaxN, rng);
++}
++
++Ptr<Packet>
++OptionBDualBlockCodec::CreatePayloadPacket(uint32_t payloadBytes) const
++{
++    return Create<Packet>(payloadBytes);
++}
++
++bool
++OptionBDualBlockCodec::EvaluateBlockRecovery(uint32_t distinctRxSymbols,
++                                             uint32_t kSymRequired,
++                                             const FlowConfig& flowCfg,
++                                             Ptr<UniformRandomVariable> rng) const
++{
++    const uint32_t cfgTotalSym =
++        static_cast<uint32_t>(flowCfg.kPkt) * flowCfg.gSrc +
++        static_cast<uint32_t>(flowCfg.rMax) * flowCfg.gFec;
++    const uint32_t maxTotalSymInBlock =
++        std::max<uint32_t>({cfgTotalSym, kSymRequired, distinctRxSymbols});
++
++    uint8_t codecId = static_cast<uint8_t>(WireCodecId::CODEC_RS_256);
++    if (flowCfg.adminCodecPolicy == AdminCodecPolicy::HARD_RQ)
++    {
++        codecId = static_cast<uint8_t>(WireCodecId::CODEC_RAPTORQ);
++    }
++    else if (flowCfg.adminCodecPolicy == AdminCodecPolicy::HARD_RS_256)
++    {
++        codecId = static_cast<uint8_t>(WireCodecId::CODEC_RS_256);
++    }
++    else
++    {
++        codecId = (maxTotalSymInBlock > static_cast<uint32_t>(flowCfg.rs256MaxN))
++                      ? static_cast<uint8_t>(WireCodecId::CODEC_RAPTORQ)
++                      : static_cast<uint8_t>(WireCodecId::CODEC_RS_256);
++    }
++
++    return EvaluateBlockRecoveryWithCodecId(
++        codecId, distinctRxSymbols, kSymRequired, maxTotalSymInBlock, flowCfg, rng);
++}
++
++bool
++OptionBDualBlockCodec::EvaluateBlockRecoveryWithCodecId(uint8_t codecId,
++                                                        uint32_t distinctRxSymbols,
++                                                        uint32_t kSymRequired,
++                                                        uint32_t maxTotalSymInBlock,
++                                                        const FlowConfig& flowCfg,
++                                                        Ptr<UniformRandomVariable> rng) const
++{
++    if (codecId == static_cast<uint8_t>(WireCodecId::CODEC_RS_256))
++    {
++        return Gf256CauchyBlockCodec::EvaluateRs256SubBlockRecovery(
++            distinctRxSymbols, kSymRequired, maxTotalSymInBlock, flowCfg.rs256MaxN, rng);
++    }
++    return m_rqCodec.EvaluateBlockRecovery(distinctRxSymbols, kSymRequired, flowCfg, rng);
++}
++
++const Gf256CauchyBlockCodec&
++OptionBDualBlockCodec::GetRs256Codec() const
++{
++    return m_rsCodec;
++}
++
++const Rfc6330KernelBlockCodec&
++OptionBDualBlockCodec::GetRaptorQCodec() const
++{
++    return m_rqCodec;
++}
++
+ } // namespace sdnfec
+ } // namespace ns3
+diff --git a/contrib/sdn-multicast-fec/model/fec-block-codec.h b/contrib/sdn-multicast-fec/model/fec-block-codec.h
+index 02caa32..e91d452 100644
+--- a/contrib/sdn-multicast-fec/model/fec-block-codec.h
++++ b/contrib/sdn-multicast-fec/model/fec-block-codec.h
+@@ -86,6 +86,49 @@ class Gf256CauchyBlockCodec : public IFecBlockCodec {
+                                uint32_t kSymRequired,
+                                const FlowConfig& flowCfg,
+                                Ptr<UniformRandomVariable> rng) const override;
++
++    static bool EvaluateRs256SubBlockRecovery(uint32_t distinctRxSymbols,
++                                            uint32_t kSymRequired,
++                                            uint32_t maxTotalSymInBlock,
++                                            uint16_t rsMaxN,
++                                            Ptr<UniformRandomVariable> rng);
++};
++
++/**
++ * \brief Option B Dual-Codec combining RS(255) GF(2^8) sub-block codec (codecId=0)
++ *        and RFC 6330 RaptorQ failure-kernel codec (codecId=1).
++ */
++class OptionBDualBlockCodec : public IFecBlockCodec {
++  public:
++    OptionBDualBlockCodec();
++    ~OptionBDualBlockCodec() override = default;
++
++    static bool EvaluateRs256SubBlockRecovery(uint32_t distinctRxSymbols,
++                                            uint32_t kSymRequired,
++                                            uint32_t maxTotalSymInBlock,
++                                            uint16_t rsMaxN,
++                                            Ptr<UniformRandomVariable> rng);
++
++    Ptr<Packet> CreatePayloadPacket(uint32_t payloadBytes) const override;
++
++    bool EvaluateBlockRecovery(uint32_t distinctRxSymbols,
++                               uint32_t kSymRequired,
++                               const FlowConfig& flowCfg,
++                               Ptr<UniformRandomVariable> rng) const override;
++
++    bool EvaluateBlockRecoveryWithCodecId(uint8_t codecId,
++                                          uint32_t distinctRxSymbols,
++                                          uint32_t kSymRequired,
++                                          uint32_t maxTotalSymInBlock,
++                                          const FlowConfig& flowCfg,
++                                          Ptr<UniformRandomVariable> rng) const;
++
++    const Gf256CauchyBlockCodec& GetRs256Codec() const;
++    const Rfc6330KernelBlockCodec& GetRaptorQCodec() const;
++
++  private:
++    Gf256CauchyBlockCodec   m_rsCodec;
++    Rfc6330KernelBlockCodec m_rqCodec;
+ };
+ 
+ } // namespace sdnfec
+diff --git a/contrib/sdn-multicast-fec/model/fec-common-types.h b/contrib/sdn-multicast-fec/model/fec-common-types.h
+index f3611a1..f05f702 100644
+--- a/contrib/sdn-multicast-fec/model/fec-common-types.h
++++ b/contrib/sdn-multicast-fec/model/fec-common-types.h
+@@ -73,7 +73,9 @@ enum class ControlPolicyMode : uint8_t {
+     BASELINE_SDN_SAFEC_UNION     = 8,  // SDN Ablation B3: Worst-UE union over OpenFlow switches
+     BASELINE_ERED_QUEUE_FEC      = 9,  // Heuristic Baseline B4a: AP queue-threshold FEC throttling
+     BASELINE_WINDOW_STEP_RULE    = 10, // Heuristic Baseline B4b: Fixed +-1 layer windowed step rule
+-    POLICY_CG_QC_CONGESTION_GUARDED = 11 // v2 Policy C: Congestion-guarded quantile-conformal SDN FEC
++    POLICY_CG_QC_CONGESTION_GUARDED = 11, // v2 Policy C: Congestion-guarded quantile-conformal SDN FEC
++    NONSDN_N1_STATIC_IGMP_L2      = 12, // Static rStatic over RFC 4541 IGMPv2-snooping L2 (Pareto x*%, x_eq%)
++    NONSDN_N2PLUS_SMART_TX_IGMP   = 13  // v3 Smart-Tx Per-Feed Adaptive Non-SDN over IGMPv2 L2 (Cor. 4)
+ };
+ 
+ enum class RuleCompressionMode : uint8_t {
+@@ -88,6 +90,29 @@ enum class FecCodecMode : uint8_t {
+     GF256_BYTE_ACCURATE_CAUCHY     = 2  // v2 true byte-level GF(2^8) systematic Cauchy encoder/decoder
+ };
+ 
++enum class AdminCodecPolicy : uint8_t {
++    AUTO_EWMA_SWITCH = 0, // Option B live EWMA switching RS_256 <-> RQ
++    HARD_RS_256      = 1, // Admin hard-pinned RS_256
++    HARD_RQ          = 2  // Admin hard-pinned RaptorQ
++};
++
++enum class WireCodecId : uint8_t {
++    CODEC_RS_256  = 0,
++    CODEC_RAPTORQ = 1,
++    CODEC_LDPC    = 2,
++    CODEC_XOR_2D  = 3
++};
++
++enum class WifiStandardMode : uint8_t {
++    WIFI_V2_DEFAULT_80211N = 0, // Untouched v2 1x1 802.11n behavior
++    WIFI_80211A_1X1        = 1,
++    WIFI_80211N_1X1        = 2,
++    WIFI_80211N_2X2        = 3,
++    WIFI_80211AC_2X2       = 4,
++    WIFI_80211AX_2X2       = 5,
++    WIFI_80211AX_4X4       = 6
++};
++
+ enum class MulticastMacMode : uint8_t {
+     MODE_A_TXOP_BURST = 0, // Back-to-back SIFS burst (TXOP limit) after AIFS_mc (Eq. 27a)
+     MODE_B_PER_FRAME  = 1  // Standard per-frame EDCA contention (Eq. 27b)
+@@ -150,6 +175,13 @@ struct FlowConfig {
+     uint8_t  ipDscp                  = 0;     // e.g., 32 (CS4 -> WMM AC_VI), 0 -> AC_BE
+     bool     senderMode1Cooperative  = false; // \chi_{tx,cap,i} \in {0,1}
+     uint16_t senderMode1Headroom     = 0;     // k_{head,i}
++    // v3 backward-compatible multi-codec Option B & VBR-3 coalescing extensions
++    bool             enableOptionBCodecId = false;
++    AdminCodecPolicy adminCodecPolicy     = AdminCodecPolicy::AUTO_EWMA_SWITCH;
++    uint16_t         rs256MaxN            = 255;
++    uint16_t         vbr3PackFactor       = 1;     // m_pack >= 1 (VBR-3 fixed-symbol chunk+pack)
++    double           vbrPeakToMeanRatio   = 1.0;   // >= 1.0 (VBR ADU burstiness)
++    bool             vbrUseMaxPadVbr1     = false; // false = VBR-3 chunk+pack, true = VBR-1 max-pad comparator
+ };
+ 
+ inline std::vector<uint16_t> MakeLogSpacedLayerSizes(uint16_t rMax, uint16_t lMax) {
+diff --git a/contrib/sdn-multicast-fec/model/fec-tx-and-labeller.cc b/contrib/sdn-multicast-fec/model/fec-tx-and-labeller.cc
+index faa5e1d..b5b7f23 100644
+--- a/contrib/sdn-multicast-fec/model/fec-tx-and-labeller.cc
++++ b/contrib/sdn-multicast-fec/model/fec-tx-and-labeller.cc
+@@ -196,6 +196,11 @@ UbiquitousUdpFecSenderApp::~UbiquitousUdpFecSenderApp()
+         ev.Cancel();
+     }
+     m_pktTimers.clear();
++    for (auto& ev : m_shiftTimers)
++    {
++        ev.Cancel();
++    }
++    m_shiftTimers.clear();
+ }
+ 
+ void
+@@ -219,12 +224,43 @@ UbiquitousUdpFecSenderApp::Configure(const FlowConfig& flowCfg,
+     m_maxRepairEmit =
+         (staticCapOverride == 0xFFFFU) ? m_flow.rMax : std::min(staticCapOverride, m_flow.rMax);
+     m_pacingFrac = std::clamp(intraBlockPacingFrac, 0.01, 1.0);
++
++    m_activeCodecId      = 0U;
++    m_ewmaTotalSym       = 0.0;
++    m_codecSwitchCount   = 0U;
++    m_rs256BlocksEmitted = 0U;
++    m_rqBlocksEmitted    = 0U;
++    m_prevBlockCodecId   = 0U;
++    m_prevBlockKPkt      = m_flow.kPkt;
++
+     if (!m_codec)
+     {
+         m_codec = Create<Rfc6330KernelBlockCodec>();
+     }
+ }
+ 
++void
++UbiquitousUdpFecSenderApp::ScheduleLiveTrafficShift(Time shiftTime,
++                                                    uint16_t newKPkt,
++                                                    uint16_t newRMax)
++{
++    const Time delay = (shiftTime > Seconds(0)) ? shiftTime : Seconds(0);
++    m_shiftTimers.push_back(
++        Simulator::Schedule(delay,
++                            &UbiquitousUdpFecSenderApp::ApplyPendingTrafficShift,
++                            this,
++                            newKPkt,
++                            newRMax));
++}
++
++void
++UbiquitousUdpFecSenderApp::ApplyPendingTrafficShift(uint16_t newKPkt, uint16_t newRMax)
++{
++    m_hasPendingTrafficShift = true;
++    m_pendingNewKPkt         = newKPkt;
++    m_pendingNewRMax         = newRMax;
++}
++
+ void
+ UbiquitousUdpFecSenderApp::SetCodec(Ptr<IFecBlockCodec> codec)
+ {
+@@ -332,6 +368,11 @@ UbiquitousUdpFecSenderApp::StopApplication()
+         ev.Cancel();
+     }
+     m_pktTimers.clear();
++    for (auto& ev : m_shiftTimers)
++    {
++        ev.Cancel();
++    }
++    m_shiftTimers.clear();
+ 
+     if (m_stdUdpSocket)
+     {
+@@ -354,8 +395,142 @@ UbiquitousUdpFecSenderApp::StartNextBlock()
+                        [](const EventId& ev) { return ev.IsExpired(); }),
+         m_pktTimers.end());
+ 
++    if (m_hasPendingTrafficShift)
++    {
++        m_hasPendingTrafficShift = false;
++        if (m_pendingNewKPkt > 0U)
++        {
++            m_flow.kPkt = m_pendingNewKPkt;
++        }
++        if (m_pendingNewRMax > 0U)
++        {
++            m_flow.rMax = m_pendingNewRMax;
++            if (!m_sourceGated)
++            {
++                m_maxRepairEmit = m_flow.rMax;
++            }
++        }
++    }
++
+     const uint32_t blockId = m_blockCounter++;
+ 
++    if (m_flow.enableOptionBCodecId)
++    {
++        const uint32_t kSym        = static_cast<uint32_t>(m_flow.kPkt) * m_flow.gSrc;
++        const uint32_t rSym        = static_cast<uint32_t>(m_maxRepairEmit) * m_flow.gFec;
++        const uint32_t curTotalSym = kSym + rSym;
++        m_ewmaTotalSym = (blockId == 0U)
++                             ? static_cast<double>(curTotalSym)
++                             : (0.25 * static_cast<double>(curTotalSym) + 0.75 * m_ewmaTotalSym);
++
++        uint8_t nextCodec = m_activeCodecId;
++        if (m_flow.adminCodecPolicy == AdminCodecPolicy::HARD_RS_256)
++        {
++            nextCodec = static_cast<uint8_t>(WireCodecId::CODEC_RS_256);
++        }
++        else if (m_flow.adminCodecPolicy == AdminCodecPolicy::HARD_RQ)
++        {
++            nextCodec = static_cast<uint8_t>(WireCodecId::CODEC_RAPTORQ);
++        }
++        else
++        {
++            if (m_activeCodecId == static_cast<uint8_t>(WireCodecId::CODEC_RS_256))
++            {
++                if (m_ewmaTotalSym > 240.0 || kSym > 180U)
++                {
++                    nextCodec = static_cast<uint8_t>(WireCodecId::CODEC_RAPTORQ);
++                }
++            }
++            else
++            {
++                if (m_ewmaTotalSym <= 200.0 && kSym <= 160U)
++                {
++                    nextCodec = static_cast<uint8_t>(WireCodecId::CODEC_RS_256);
++                }
++            }
++        }
++
++        if (blockId > 0U && nextCodec != m_activeCodecId)
++        {
++            ++m_codecSwitchCount;
++        }
++        m_activeCodecId = nextCodec;
++        if (m_activeCodecId == static_cast<uint8_t>(WireCodecId::CODEC_RS_256))
++        {
++            ++m_rs256BlocksEmitted;
++        }
++        else
++        {
++            ++m_rqBlocksEmitted;
++        }
++    }
++
++    auto buildRepairDescs = [&](uint32_t targetBlockId,
++                                uint16_t targetKPkt,
++                                uint8_t targetCodecId) -> std::vector<ScheduledDatagramDesc> {
++        std::vector<ScheduledDatagramDesc> descs;
++        if (m_maxRepairEmit == 0U)
++        {
++            return descs;
++        }
++
++        const uint16_t gFecBase = std::max<uint16_t>(1U, m_flow.gFec);
++        if (m_flow.vbr3PackFactor <= 1U)
++        {
++            descs.reserve(m_maxRepairEmit);
++            for (uint16_t r = 0; r < m_maxRepairEmit; ++r)
++            {
++                ScheduledDatagramDesc d;
++                d.blockId        = targetBlockId;
++                d.isRepair       = true;
++                d.pktIdxInBlock  = r;
++                d.layerIdx1Based = MapRepairPacketToLayer(r, m_flow.layerSizes);
++                d.codecId        = targetCodecId;
++                d.gSym           = m_flow.gFec;
++                d.esi            = static_cast<uint16_t>(
++                    static_cast<uint32_t>(targetKPkt) * m_flow.gSrc +
++                    static_cast<uint32_t>(r) * m_flow.gFec);
++                d.blockKPkt = targetKPkt;
++                descs.push_back(d);
++            }
++            return descs;
++        }
++
++        const uint32_t symBytes = std::max<uint32_t>(1U, m_flow.symbolSizeBits / 8U);
++        const uint32_t totalRepairSymbols =
++            static_cast<uint32_t>(m_maxRepairEmit) * static_cast<uint32_t>(gFecBase);
++        uint32_t gFecEff =
++            static_cast<uint32_t>(gFecBase) * static_cast<uint32_t>(m_flow.vbr3PackFactor);
++        const uint32_t maxSymCap =
++            std::min<uint32_t>(255U, std::max<uint32_t>(1U, 1440U / symBytes));
++        if (gFecEff > maxSymCap)
++        {
++            gFecEff = maxSymCap;
++        }
++        const uint32_t numCoalesced = (totalRepairSymbols + gFecEff - 1U) / gFecEff;
++        descs.reserve(numCoalesced);
++        for (uint32_t c = 0; c < numCoalesced; ++c)
++        {
++            const uint32_t baseRepSymOffset = c * gFecEff;
++            const uint16_t gFecPkt = static_cast<uint16_t>(
++                std::min<uint32_t>(gFecEff, totalRepairSymbols - baseRepSymOffset));
++            const uint16_t firstRepIdx = static_cast<uint16_t>(
++                std::min<uint32_t>(baseRepSymOffset / gFecBase, m_maxRepairEmit - 1U));
++            ScheduledDatagramDesc d;
++            d.blockId        = targetBlockId;
++            d.isRepair       = true;
++            d.pktIdxInBlock  = static_cast<uint16_t>(c);
++            d.layerIdx1Based = MapRepairPacketToLayer(firstRepIdx, m_flow.layerSizes);
++            d.codecId        = targetCodecId;
++            d.gSym           = gFecPkt;
++            d.esi            = static_cast<uint16_t>(
++                static_cast<uint32_t>(targetKPkt) * m_flow.gSrc + baseRepSymOffset);
++            d.blockKPkt = targetKPkt;
++            descs.push_back(d);
++        }
++        return descs;
++    };
++
+     if (!m_sourceGated)
+     {
+         if (m_flow.causalInterleavedPacing)
+@@ -365,118 +540,140 @@ UbiquitousUdpFecSenderApp::StartNextBlock()
+             for (uint16_t k = 0; k < m_flow.kPkt; ++k)
+             {
+                 const double delaySec = static_cast<double>(k) * dtSrc;
++                ScheduledDatagramDesc d;
++                d.blockId        = blockId;
++                d.isRepair       = false;
++                d.pktIdxInBlock  = k;
++                d.layerIdx1Based = 0;
++                d.codecId        = m_activeCodecId;
++                d.gSym           = m_flow.gSrc;
++                d.esi            = static_cast<uint16_t>(static_cast<uint32_t>(k) * m_flow.gSrc);
++                d.blockKPkt      = m_flow.kPkt;
+                 m_pktTimers.push_back(
+                     Simulator::Schedule(Seconds(delaySec),
+                                         &UbiquitousUdpFecSenderApp::TransmitSingleDatagram,
+                                         this,
+-                                        blockId,
+-                                        false,
+-                                        k,
+-                                        static_cast<uint16_t>(0)));
++                                        d));
+             }
+ 
+             if (blockId >= 1U && m_maxRepairEmit > 0U)
+             {
+                 const uint32_t prevBlockId = blockId - 1U;
+-                const double dtFec         = tw / static_cast<double>(m_maxRepairEmit);
+-                const double startOffset   = 0.5 * dtFec;
+-                for (uint16_t r = 0; r < m_maxRepairEmit; ++r)
++                const auto repDescs =
++                    buildRepairDescs(prevBlockId, m_prevBlockKPkt, m_prevBlockCodecId);
++                if (!repDescs.empty())
+                 {
+-                    const double delaySec =
+-                        std::min(startOffset + static_cast<double>(r) * dtFec, tw - 1e-9);
+-                    const uint16_t layerIdx = MapRepairPacketToLayer(r, m_flow.layerSizes);
+-                    m_pktTimers.push_back(
+-                        Simulator::Schedule(Seconds(delaySec),
+-                                            &UbiquitousUdpFecSenderApp::TransmitSingleDatagram,
+-                                            this,
+-                                            prevBlockId,
+-                                            true,
+-                                            r,
+-                                            layerIdx));
++                    const double dtFec       = tw / static_cast<double>(repDescs.size());
++                    const double startOffset = 0.5 * dtFec;
++                    for (size_t r = 0; r < repDescs.size(); ++r)
++                    {
++                        const double delaySec =
++                            std::min(startOffset + static_cast<double>(r) * dtFec, tw - 1e-9);
++                        m_pktTimers.push_back(
++                            Simulator::Schedule(Seconds(delaySec),
++                                                &UbiquitousUdpFecSenderApp::TransmitSingleDatagram,
++                                                this,
++                                                repDescs[r]));
++                    }
+                 }
+             }
+         }
+         else
+         {
+-            const uint32_t totalPkts = static_cast<uint32_t>(m_flow.kPkt) + m_maxRepairEmit;
+-            const double activeSpan  = std::max(1e-6, m_flow.blockWindowSec * m_pacingFrac);
++            const auto repDescs = buildRepairDescs(blockId, m_flow.kPkt, m_activeCodecId);
++            const uint32_t totalPkts =
++                static_cast<uint32_t>(m_flow.kPkt) + static_cast<uint32_t>(repDescs.size());
++            const double activeSpan = std::max(1e-6, m_flow.blockWindowSec * m_pacingFrac);
+             const double pktSpacing =
+                 (totalPkts > 1U) ? (activeSpan / static_cast<double>(totalPkts)) : 0.0;
+ 
+             for (uint16_t k = 0; k < m_flow.kPkt; ++k)
+             {
+                 const double delaySec = static_cast<double>(k) * pktSpacing;
++                ScheduledDatagramDesc d;
++                d.blockId        = blockId;
++                d.isRepair       = false;
++                d.pktIdxInBlock  = k;
++                d.layerIdx1Based = 0;
++                d.codecId        = m_activeCodecId;
++                d.gSym           = m_flow.gSrc;
++                d.esi            = static_cast<uint16_t>(static_cast<uint32_t>(k) * m_flow.gSrc);
++                d.blockKPkt      = m_flow.kPkt;
+                 m_pktTimers.push_back(
+                     Simulator::Schedule(Seconds(delaySec),
+                                         &UbiquitousUdpFecSenderApp::TransmitSingleDatagram,
+                                         this,
+-                                        blockId,
+-                                        false,
+-                                        k,
+-                                        static_cast<uint16_t>(0)));
++                                        d));
+             }
+ 
+-            for (uint16_t r = 0; r < m_maxRepairEmit; ++r)
++            for (size_t r = 0; r < repDescs.size(); ++r)
+             {
+-                const double delaySec   = static_cast<double>(m_flow.kPkt + r) * pktSpacing;
+-                const uint16_t layerIdx = MapRepairPacketToLayer(r, m_flow.layerSizes);
++                const double delaySec =
++                    static_cast<double>(static_cast<size_t>(m_flow.kPkt) + r) * pktSpacing;
+                 m_pktTimers.push_back(
+                     Simulator::Schedule(Seconds(delaySec),
+                                         &UbiquitousUdpFecSenderApp::TransmitSingleDatagram,
+                                         this,
+-                                        blockId,
+-                                        true,
+-                                        r,
+-                                        layerIdx));
++                                        repDescs[r]));
+             }
+         }
+     }
+ 
++    m_prevBlockKPkt    = m_flow.kPkt;
++    m_prevBlockCodecId = m_activeCodecId;
++
+     m_blockTimer = Simulator::Schedule(Seconds(m_flow.blockWindowSec),
+                                        &UbiquitousUdpFecSenderApp::StartNextBlock,
+                                        this);
+ }
+ 
+ void
+-UbiquitousUdpFecSenderApp::TransmitSingleDatagram(uint32_t blockId,
+-                                                  bool isRepair,
+-                                                  uint16_t pktIdxInBlock,
+-                                                  uint16_t layerIdx1Based)
++UbiquitousUdpFecSenderApp::TransmitSingleDatagram(ScheduledDatagramDesc desc)
+ {
+     if (!m_codec)
+     {
+         m_codec = Create<Rfc6330KernelBlockCodec>();
+     }
+ 
+-    const uint16_t gSym = isRepair ? m_flow.gFec : m_flow.gSrc;
+-    const uint32_t nominalPayloadBytes =
+-        (static_cast<uint32_t>(gSym) * m_flow.symbolSizeBits) / 8U;
+-    uint32_t payloadBytes = nominalPayloadBytes;
+-    if (!isRepair && m_flow.variableAduMode && (pktIdxInBlock + 1U == m_flow.kPkt) &&
+-        nominalPayloadBytes > 1U)
++    const uint16_t effectiveKPkt = (desc.blockKPkt > 0U) ? desc.blockKPkt : m_flow.kPkt;
++    const uint16_t gSym =
++        (desc.gSym > 0U) ? desc.gSym : (desc.isRepair ? m_flow.gFec : m_flow.gSrc);
++    const uint32_t kMeanBytes = (static_cast<uint32_t>(gSym) * m_flow.symbolSizeBits) / 8U;
++    uint32_t payloadBytes     = kMeanBytes;
++    if (!desc.isRepair)
+     {
+-        payloadBytes = std::max<uint32_t>(1U, nominalPayloadBytes / 2U);
++        if (m_flow.variableAduMode && (desc.pktIdxInBlock + 1U == effectiveKPkt) &&
++            kMeanBytes > 1U)
++        {
++            payloadBytes = std::max<uint32_t>(1U, kMeanBytes / 2U);
++        }
++        if (m_flow.vbrPeakToMeanRatio > 1.0 && m_flow.vbrUseMaxPadVbr1)
++        {
++            payloadBytes = static_cast<uint32_t>(
++                std::max<long>(1L,
++                               std::lround(static_cast<double>(payloadBytes) *
++                                           m_flow.vbrPeakToMeanRatio)));
++        }
+     }
+ 
+     const uint16_t validAduBytes =
+         static_cast<uint16_t>(std::min<uint32_t>(payloadBytes, 65535U));
+-    const uint16_t esi =
+-        isRepair
+-            ? static_cast<uint16_t>(static_cast<uint32_t>(m_flow.kPkt) * m_flow.gSrc +
+-                                    static_cast<uint32_t>(pktIdxInBlock) * m_flow.gFec)
+-            : static_cast<uint16_t>(static_cast<uint32_t>(pktIdxInBlock) * m_flow.gSrc);
+ 
+     AlFecPayloadHeader fecHdr;
+-    fecHdr.SetHeaderSizeBits(isRepair ? m_flow.hdrFecBits : m_flow.hdrSrcBits);
+-    fecHdr.SetIsRepair(isRepair);
++    fecHdr.SetHeaderSizeBits(desc.isRepair ? m_flow.hdrFecBits : m_flow.hdrSrcBits);
++    fecHdr.SetIsRepair(desc.isRepair);
++    if (m_flow.enableOptionBCodecId)
++    {
++        fecHdr.SetCodecId(desc.codecId);
++    }
+     fecHdr.SetFlowId(m_flow.flowId);
+-    fecHdr.SetBlockId(blockId);
+-    fecHdr.SetPktIdxInBlock(pktIdxInBlock);
+-    fecHdr.SetEsi(esi);
++    fecHdr.SetBlockId(desc.blockId);
++    fecHdr.SetPktIdxInBlock(desc.pktIdxInBlock);
++    fecHdr.SetEsi(desc.esi);
+     fecHdr.SetGSymbols(static_cast<uint8_t>(std::min<uint16_t>(gSym, 255U)));
+-    fecHdr.SetKPkt(m_flow.kPkt);
++    fecHdr.SetKPkt(effectiveKPkt);
+     fecHdr.SetValidAduBytes(validAduBytes);
+-    fecHdr.SetBlockCrc32(0xA1FE0000U ^ blockId);
++    fecHdr.SetBlockCrc32(0xA1FE0000U ^ desc.blockId);
+ 
+     Ptr<Packet> pkt = m_codec->CreatePayloadPacket(payloadBytes);
+     if (payloadBytes >= 8U)
+@@ -497,8 +694,8 @@ UbiquitousUdpFecSenderApp::TransmitSingleDatagram(uint32_t blockId,
+ 
+     const uint16_t flowOffset =
+         (m_flow.flowId >= 1U) ? static_cast<uint16_t>(2U * (m_flow.flowId - 1U)) : 0U;
+-    const uint16_t dstPort =
+-        static_cast<uint16_t>((isRepair ? DEFAULT_FEC_UDP_PORT : DEFAULT_SRC_UDP_PORT) + flowOffset);
++    const uint16_t dstPort = static_cast<uint16_t>(
++        (desc.isRepair ? DEFAULT_FEC_UDP_PORT : DEFAULT_SRC_UDP_PORT) + flowOffset);
+ 
+     if (m_sendToVnf)
+     {
+@@ -513,13 +710,13 @@ UbiquitousUdpFecSenderApp::TransmitSingleDatagram(uint32_t blockId,
+         Ipv4Address srcIp  = m_canonicalSrcIp;
+         uint16_t srcPort   = dstPort;
+ 
+-        if (!isRepair)
++        if (!desc.isRepair)
+         {
+             dstMcastIp = MakeFlowSourceGroup(m_flow.flowId);
+         }
+         else if (m_safecMode)
+         {
+-            dstMcastIp = MakeSafecLayerGroup(m_flow.flowId, layerIdx1Based);
++            dstMcastIp = MakeSafecLayerGroup(m_flow.flowId, desc.layerIdx1Based);
+         }
+         else
+         {
+@@ -529,18 +726,18 @@ UbiquitousUdpFecSenderApp::TransmitSingleDatagram(uint32_t blockId,
+                 const uint32_t alignedBase = (m_flow.alignedIpv4Base != 0U)
+                                                  ? m_flow.alignedIpv4Base
+                                                  : MakeAlignedIpv4Base(m_flow.flowId);
+-                srcIp = Ipv4Address(alignedBase + static_cast<uint32_t>(layerIdx1Based - 1U));
++                srcIp = Ipv4Address(alignedBase + static_cast<uint32_t>(desc.layerIdx1Based - 1U));
+             }
+             else
+             {
+                 srcPort =
+-                    static_cast<uint16_t>(m_flow.alignedPortBase + (layerIdx1Based - 1U));
++                    static_cast<uint16_t>(m_flow.alignedPortBase + (desc.layerIdx1Based - 1U));
+             }
+         }
+         SendRawStampedMulticastUdp(pkt, srcIp, dstMcastIp, srcPort, dstPort);
+     }
+ 
+-    if (isRepair)
++    if (desc.isRepair)
+     {
+         ++m_txFecPkts;
+     }
+@@ -669,8 +866,22 @@ LayerLabellerVnfApp::HandleIngressUdp(Ptr<Socket> sock)
+         }
+         else
+         {
++            const uint16_t baseGFec = std::max<uint16_t>(1U, flowIt->second.gFec);
++            const uint8_t  pktGSym  = fecHdr.GetGSymbols();
++            const uint16_t packScale =
++                (pktGSym > baseGFec)
++                    ? static_cast<uint16_t>(pktGSym / baseGFec)
++                    : ((pktGSym == 0U && flowIt->second.vbr3PackFactor > 1U)
++                           ? flowIt->second.vbr3PackFactor
++                           : 1U);
++            const uint16_t effRepIdx =
++                static_cast<uint16_t>(fecHdr.GetPktIdxInBlock() * packScale);
+             const uint16_t layerIdx =
+-                MapRepairPacketToLayer(fecHdr.GetPktIdxInBlock(), flowIt->second.layerSizes);
++                MapRepairPacketToLayer(effRepIdx, flowIt->second.layerSizes);
++            NS_LOG_DEBUG("VNF stamped flow=" << flowId
++                                             << " codec=" << static_cast<uint32_t>(fecHdr.GetCodecId())
++                                             << " gSym=" << static_cast<uint32_t>(pktGSym)
++                                             << " layer=" << layerIdx);
+             dstMcastIp = MakeFlowRepairGroup(flowId);
+             dstPort    = static_cast<uint16_t>(DEFAULT_FEC_UDP_PORT + flowOffset);
+             if (m_maskWidthBits == 32U)
+diff --git a/contrib/sdn-multicast-fec/model/fec-tx-and-labeller.h b/contrib/sdn-multicast-fec/model/fec-tx-and-labeller.h
+index 091bb96..803f9a0 100644
+--- a/contrib/sdn-multicast-fec/model/fec-tx-and-labeller.h
++++ b/contrib/sdn-multicast-fec/model/fec-tx-and-labeller.h
+@@ -55,6 +55,14 @@ class UbiquitousUdpFecSenderApp : public Application {
+     uint64_t GetEmittedSourcePkts() const { return m_txSrcPkts; }
+     uint64_t GetEmittedRepairPkts() const { return m_txFecPkts; }
+ 
++    /** Schedule a mid-simulation traffic shift (kPkt and optionally rMax/repair cap) at next block boundary. */
++    void ScheduleLiveTrafficShift(Time shiftTime, uint16_t newKPkt, uint16_t newRMax = 0);
++
++    uint32_t GetCodecSwitchCount() const { return m_codecSwitchCount; }
++    uint64_t GetRs256BlocksEmitted() const { return m_rs256BlocksEmitted; }
++    uint64_t GetRqBlocksEmitted() const { return m_rqBlocksEmitted; }
++    uint8_t  GetActiveCodecId() const { return m_activeCodecId; }
++
+     /** Dynamic global repair cap setter used by NonSdnSenderFecAdapter in Non-SDN Benchmark N2. */
+     void SetDynamicRepairCap(uint16_t maxRepairPkts)
+     {
+@@ -74,12 +82,21 @@ class UbiquitousUdpFecSenderApp : public Application {
+     void StopApplication() override;
+ 
+   private:
++    struct ScheduledDatagramDesc {
++        uint32_t blockId        = 0;
++        bool     isRepair       = false;
++        uint16_t pktIdxInBlock  = 0;
++        uint16_t layerIdx1Based = 0;
++        uint8_t  codecId        = 0;
++        uint16_t gSym           = 0;
++        uint16_t esi            = 0;
++        uint16_t blockKPkt      = 0;
++    };
++
+     void StartNextBlock();
++    void ApplyPendingTrafficShift(uint16_t newKPkt, uint16_t newRMax);
+     void HandleNorthboundCapControl(Ptr<Socket> sock);
+-    void TransmitSingleDatagram(uint32_t blockId,
+-                                bool isRepair,
+-                                uint16_t pktIdxInBlock,
+-                                uint16_t layerIdx1Based);
++    void TransmitSingleDatagram(ScheduledDatagramDesc desc);
+     void SendRawStampedMulticastUdp(Ptr<Packet> appPayloadWithFecHdr,
+                                     Ipv4Address srcIp,
+                                     Ipv4Address dstMcastIp,
+@@ -104,9 +121,22 @@ class UbiquitousUdpFecSenderApp : public Application {
+     bool                 m_sourceGated     = false;
+     EventId              m_blockTimer;
+     std::vector<EventId> m_pktTimers;
++    std::vector<EventId> m_shiftTimers;
+     uint32_t             m_blockCounter = 0;
+     uint64_t             m_txSrcPkts     = 0;
+     uint64_t             m_txFecPkts     = 0;
++
++    // Option B dual-codec state & live traffic shift state
++    uint8_t  m_activeCodecId          = 0;
++    double   m_ewmaTotalSym           = 0.0;
++    uint32_t m_codecSwitchCount       = 0;
++    uint64_t m_rs256BlocksEmitted     = 0;
++    uint64_t m_rqBlocksEmitted        = 0;
++    uint8_t  m_prevBlockCodecId       = 0;
++    uint16_t m_prevBlockKPkt          = 0;
++    bool     m_hasPendingTrafficShift = false;
++    uint16_t m_pendingNewKPkt         = 0;
++    uint16_t m_pendingNewRMax         = 0;
+ };
+ 
+ /**
+diff --git a/contrib/sdn-multicast-fec/model/nonsdn-l2-switch-and-baselines.cc b/contrib/sdn-multicast-fec/model/nonsdn-l2-switch-and-baselines.cc
+index b0ad710..4110a07 100644
+--- a/contrib/sdn-multicast-fec/model/nonsdn-l2-switch-and-baselines.cc
++++ b/contrib/sdn-multicast-fec/model/nonsdn-l2-switch-and-baselines.cc
+@@ -1,5 +1,6 @@
+ #include "nonsdn-l2-switch-and-baselines.h"
+ 
++#include "sdn-fec-controller.h"
+ #include "wire-headers.h"
+ 
+ #include <ns3/internet-module.h>
+@@ -391,6 +392,10 @@ void NonSdnSenderFecAdapter::Configure(
+     m_senders = senderApps;
+     m_globalDeltaR.clear();
+     m_currentR.clear();
++    m_cleanStreak.clear();
++    m_prevWorstLStar.clear();
++    m_hasPrevLStar.clear();
++    m_lastV3UpdateTime.clear();
+     m_kappaConf = kappaConf;
+     m_rTrim     = rTrim;
+ 
+@@ -398,6 +403,9 @@ void NonSdnSenderFecAdapter::Configure(
+         m_flows[f.flowId]        = f;
+         m_globalDeltaR[f.flowId] = 0.0;
+         m_currentR[f.flowId]     = f.rStatic;
++        m_cleanStreak[f.flowId]    = 0U;
++        m_prevWorstLStar[f.flowId] = 0.0;
++        m_hasPrevLStar[f.flowId]   = false;
+         auto sIt = m_senders.find(f.flowId);
+         if (sIt != m_senders.end() && sIt->second) {
+             sIt->second->SetDynamicRepairCap(std::min(f.rStatic, f.rMax));
+@@ -405,6 +413,35 @@ void NonSdnSenderFecAdapter::Configure(
+     }
+ }
+ 
++void NonSdnSenderFecAdapter::ConfigureV3SmartTx(bool enableV3SmartTx,
++                                                double epochSec,
++                                                double holdSec,
++                                                double decayT90Sec,
++                                                bool useWilks,
++                                                bool useBurstRank,
++                                                double piFb,
++                                                double etaUpScale,
++                                                double deltaLCpMin) {
++    m_v3SmartTx    = enableV3SmartTx;
++    m_epochSec     = std::max(1e-3, epochSec);
++    m_holdSec      = std::max(0.0, holdSec);
++    m_decayT90Sec  = std::max(1e-3, decayT90Sec);
++    m_useWilks     = useWilks;
++    m_useBurstRank = useBurstRank;
++    m_piFb         = std::clamp(piFb, 1e-6, 1.0);
++    m_etaUpScale   = std::max(0.0, etaUpScale);
++    m_deltaLCpMin  = std::max(0.0, deltaLCpMin);
++    m_cleanStreak.clear();
++    m_prevWorstLStar.clear();
++    m_hasPrevLStar.clear();
++    m_lastV3UpdateTime.clear();
++    for (const auto& kv : m_flows) {
++        m_cleanStreak[kv.first]    = 0U;
++        m_prevWorstLStar[kv.first] = 0.0;
++        m_hasPrevLStar[kv.first]   = false;
++    }
++}
++
+ void NonSdnSenderFecAdapter::IngestGlobalTelemetry(
+     const std::vector<AggregatedUeRecord>& records) {
+     // Group incoming UE records by (flowId -> apId -> list of records)
+@@ -415,6 +452,130 @@ void NonSdnSenderFecAdapter::IngestGlobalTelemetry(
+         }
+     }
+ 
++    if (m_v3SmartTx) {
++        for (const auto& flowKv : m_flows) {
++            const uint16_t flowId  = flowKv.first;
++            const FlowConfig& flow = flowKv.second;
++            auto fIt = byFlowAp.find(flowId);
++            if (fIt == byFlowAp.end() || fIt->second.empty()) {
++                continue;
++            }
++
++            uint16_t rBaseGlobal = 0;
++            double eGlobal       = 0.0;
++            double lStarGlobal   = 0.0;
++
++            for (auto& apKv : fIt->second) {
++                auto& ues = apKv.second;
++                if (ues.empty()) {
++                    continue;
++                }
++
++                if (m_useBurstRank) {
++                    std::sort(ues.begin(),
++                              ues.end(),
++                              [&](const AggregatedUeRecord& a, const AggregatedUeRecord& b) {
++                                  const uint16_t ra = SdnFecController::ComputeBurstAwareDemand(a, flow);
++                                  const uint16_t rb = SdnFecController::ComputeBurstAwareDemand(b, flow);
++                                  if (ra != rb) {
++                                      return ra < rb;
++                                  }
++                                  if (a.preFecLossHat != b.preFecLossHat) {
++                                      return a.preFecLossHat < b.preFecLossHat;
++                                  }
++                                  return a.postFecFailHat < b.postFecFailHat;
++                              });
++                } else {
++                    std::sort(ues.begin(),
++                              ues.end(),
++                              [](const AggregatedUeRecord& a, const AggregatedUeRecord& b) {
++                                  if (a.preFecLossHat != b.preFecLossHat) {
++                                      return a.preFecLossHat < b.preFecLossHat;
++                                  }
++                                  return a.postFecFailHat < b.postFecFailHat;
++                              });
++                }
++
++                const size_t totalUes = ues.size();
++                size_t nGamma         = 1;
++                if (m_useWilks) {
++                    nGamma = SdnFecController::ComputeWilksConformalOrderIndex(
++                        totalUes, flow.gammaQuantile, m_piFb, 0.05);
++                } else {
++                    nGamma = static_cast<size_t>(
++                        std::ceil(flow.gammaQuantile * static_cast<double>(totalUes)));
++                }
++                nGamma = std::clamp(nGamma, size_t(1), totalUes);
++
++                const double lStarAp = std::clamp(ues[nGamma - 1].preFecLossHat, 0.0, 0.999);
++                const uint16_t rReqAp =
++                    m_useBurstRank
++                        ? SdnFecController::ComputeBurstAwareDemand(ues[nGamma - 1], flow)
++                        : ComputeMinRepairExactLocal(lStarAp, lStarAp, flow);
++
++                std::vector<double> eVals;
++                eVals.reserve(totalUes);
++                for (const auto& u : ues) {
++                    eVals.push_back(u.postFecFailHat);
++                }
++                const double eGammaAp = std::clamp(
++                    SdnFecController::ComputeHarrellDavisQuantile(eVals, flow.gammaQuantile),
++                    0.0,
++                    1.0);
++
++                rBaseGlobal = std::max(rBaseGlobal, rReqAp);
++                eGlobal     = std::max(eGlobal, eGammaAp);
++                lStarGlobal = std::max(lStarGlobal, lStarAp);
++            }
++
++            const Time now         = Simulator::Now();
++            const double minGapSec = std::min(0.5, 0.5 * m_epochSec);
++            const bool canStepState =
++                (m_lastV3UpdateTime.find(flowId) == m_lastV3UpdateTime.end()) ||
++                ((now - m_lastV3UpdateTime[flowId]).GetSeconds() >= (minGapSec - 1e-6));
++            if (canStepState) {
++                m_lastV3UpdateTime[flowId] = now;
++                const double eps           = std::max(1e-9, flow.epsBlk);
++                if (eGlobal > eps) {
++                    const double kappaEff = m_etaUpScale * eps * static_cast<double>(flow.rMax);
++                    const double upd =
++                        m_globalDeltaR[flowId] + (kappaEff / eps) * (eGlobal - eps);
++                    m_globalDeltaR[flowId] =
++                        std::clamp(upd, -m_rTrim, static_cast<double>(flow.rMax));
++                    m_cleanStreak[flowId] = 0U;
++                } else {
++                    ++m_cleanStreak[flowId];
++                    if (m_hasPrevLStar[flowId] &&
++                        (m_prevWorstLStar[flowId] - lStarGlobal) >= m_deltaLCpMin) {
++                        m_globalDeltaR[flowId] *= 0.5;
++                    }
++                    const uint32_t holdEpochs = static_cast<uint32_t>(
++                        std::ceil(m_holdSec / std::max(1e-6, m_epochSec)));
++                    if (m_cleanStreak[flowId] > holdEpochs) {
++                        const double betaDec =
++                            1.0 - std::pow(0.1, m_epochSec / std::max(1e-6, m_decayT90Sec));
++                        m_globalDeltaR[flowId] *= (1.0 - betaDec);
++                    }
++                }
++                m_prevWorstLStar[flowId] = lStarGlobal;
++                m_hasPrevLStar[flowId]   = true;
++            }
++
++            const int32_t deltaCeil = static_cast<int32_t>(std::ceil(m_globalDeltaR[flowId]));
++            const int32_t rReq = std::clamp(
++                static_cast<int32_t>(rBaseGlobal) + deltaCeil,
++                0,
++                static_cast<int32_t>(flow.rMax));
++
++            m_currentR[flowId] = static_cast<uint16_t>(rReq);
++            auto sIt           = m_senders.find(flowId);
++            if (sIt != m_senders.end() && sIt->second) {
++                sIt->second->SetDynamicRepairCap(m_currentR[flowId]);
++            }
++        }
++        return;
++    }
++
+     for (const auto& flowKv : m_flows) {
+         const uint16_t flowId  = flowKv.first;
+         const FlowConfig& flow = flowKv.second;
+diff --git a/contrib/sdn-multicast-fec/model/nonsdn-l2-switch-and-baselines.h b/contrib/sdn-multicast-fec/model/nonsdn-l2-switch-and-baselines.h
+index f516d7f..3e7645c 100644
+--- a/contrib/sdn-multicast-fec/model/nonsdn-l2-switch-and-baselines.h
++++ b/contrib/sdn-multicast-fec/model/nonsdn-l2-switch-and-baselines.h
+@@ -108,7 +108,22 @@ class NonSdnSenderFecAdapter : public Object {
+                    double kappaConf = 0.5,
+                    double rTrim = 8.0);
+ 
+-    /** Called each epoch by TelemetryServerApp in Benchmark N2. */
++    /**
++     * Enable/configure Benchmark N2+ (v3 Smart-Tx Per-Feed Adaptive Non-SDN):
++     * temporal Wilks/burst/Harrell-Davis/guarded-conformal per-feed adaptation
++     * over IGMPv2 L2 (still floods worst-AP parity across all subscribed APs).
++     */
++    void ConfigureV3SmartTx(bool enableV3SmartTx,
++                            double epochSec = 2.0,
++                            double holdSec = 4.0,
++                            double decayT90Sec = 8.0,
++                            bool useWilks = true,
++                            bool useBurstRank = true,
++                            double piFb = 1.0,
++                            double etaUpScale = 1.0,
++                            double deltaLCpMin = 0.015);
++
++    /** Called each epoch by TelemetryServerApp in Benchmark N2 / N2+. */
+     void IngestGlobalTelemetry(const std::vector<AggregatedUeRecord>& records);
+ 
+     uint16_t GetCurrentEmittedRepairCount(uint16_t flowId) const;
+@@ -120,6 +135,21 @@ class NonSdnSenderFecAdapter : public Object {
+     std::map<uint16_t, uint16_t> m_currentR;
+     double m_kappaConf = 0.5;
+     double m_rTrim     = 8.0;
++
++    // v3 Smart-Tx (N2+) state & parameters
++    bool   m_v3SmartTx    = false;
++    double m_epochSec     = 2.0;
++    double m_holdSec      = 4.0;
++    double m_decayT90Sec  = 8.0;
++    bool   m_useWilks     = true;
++    bool   m_useBurstRank = true;
++    double m_piFb         = 1.0;
++    double m_etaUpScale   = 1.0;
++    double m_deltaLCpMin  = 0.015;
++    std::map<uint16_t, uint32_t> m_cleanStreak;
++    std::map<uint16_t, double>   m_prevWorstLStar;
++    std::map<uint16_t, bool>     m_hasPrevLStar;
++    std::map<uint16_t, Time>     m_lastV3UpdateTime;
+ };
+ 
+ } // namespace sdnfec
+diff --git a/contrib/sdn-multicast-fec/model/nonsdn-wifi-ap-helper.cc b/contrib/sdn-multicast-fec/model/nonsdn-wifi-ap-helper.cc
+index 8393527..1274b53 100644
+--- a/contrib/sdn-multicast-fec/model/nonsdn-wifi-ap-helper.cc
++++ b/contrib/sdn-multicast-fec/model/nonsdn-wifi-ap-helper.cc
+@@ -46,10 +46,113 @@ void DisableShortGuardInterval(Ptr<WifiNetDevice> wifiDev) {
+     if (htCfg) {
+         htCfg->SetShortGuardIntervalSupported(false);
+     }
++    Ptr<HeConfiguration> heCfg = wifiDev->GetHeConfiguration();
++    if (heCfg) {
++        heCfg->SetAttributeFailSafe("GuardInterval", TimeValue(NanoSeconds(800)));
++    }
++}
++
++WifiStandard ResolveWifiStandard(WifiStandardMode mode) {
++    switch (mode) {
++        case WifiStandardMode::WIFI_80211A_1X1:
++            return WIFI_STANDARD_80211a;
++        case WifiStandardMode::WIFI_80211N_1X1:
++        case WifiStandardMode::WIFI_80211N_2X2:
++        case WifiStandardMode::WIFI_V2_DEFAULT_80211N:
++            return WIFI_STANDARD_80211n;
++        case WifiStandardMode::WIFI_80211AC_2X2:
++            return WIFI_STANDARD_80211ac;
++        case WifiStandardMode::WIFI_80211AX_2X2:
++        case WifiStandardMode::WIFI_80211AX_4X4:
++            return WIFI_STANDARD_80211ax;
++    }
++    return WIFI_STANDARD_80211n;
++}
++
++uint8_t ResolveMaxSpatialStreams(WifiStandardMode mode) {
++    switch (mode) {
++        case WifiStandardMode::WIFI_V2_DEFAULT_80211N:
++        case WifiStandardMode::WIFI_80211A_1X1:
++        case WifiStandardMode::WIFI_80211N_1X1:
++            return 1U;
++        case WifiStandardMode::WIFI_80211N_2X2:
++        case WifiStandardMode::WIFI_80211AC_2X2:
++        case WifiStandardMode::WIFI_80211AX_2X2:
++            return 2U;
++        case WifiStandardMode::WIFI_80211AX_4X4:
++            return 4U;
++    }
++    return 1U;
++}
++
++std::string ResolveMulticastNonUnicastMode(WifiStandardMode mode, const std::string& callerMode) {
++    if (mode == WifiStandardMode::WIFI_V2_DEFAULT_80211N) {
++        return callerMode;
++    }
++    if (!callerMode.empty() && callerMode != "HtMcs2") {
++        return callerMode;
++    }
++    switch (mode) {
++        case WifiStandardMode::WIFI_80211A_1X1:
++            return "OfdmRate12Mbps";
++        case WifiStandardMode::WIFI_80211N_1X1:
++        case WifiStandardMode::WIFI_80211N_2X2:
++        case WifiStandardMode::WIFI_V2_DEFAULT_80211N:
++            return "HtMcs2";
++        case WifiStandardMode::WIFI_80211AC_2X2:
++            return "VhtMcs2";
++        case WifiStandardMode::WIFI_80211AX_2X2:
++        case WifiStandardMode::WIFI_80211AX_4X4:
++            return "HeMcs2";
++    }
++    return callerMode;
++}
++
++std::string ResolveControlMode(WifiStandardMode mode) {
++    if (mode == WifiStandardMode::WIFI_80211A_1X1) {
++        return "OfdmRate6Mbps";
++    }
++    return "OfdmRate24Mbps";
++}
++
++uint32_t ResolveDefaultMaxAmpduSize(WifiStandardMode mode) {
++    switch (mode) {
++        case WifiStandardMode::WIFI_80211A_1X1:
++            return 0U;
++        case WifiStandardMode::WIFI_80211N_1X1:
++        case WifiStandardMode::WIFI_80211N_2X2:
++        case WifiStandardMode::WIFI_V2_DEFAULT_80211N:
++            return 65535U;
++        case WifiStandardMode::WIFI_80211AC_2X2:
++        case WifiStandardMode::WIFI_80211AX_2X2:
++        case WifiStandardMode::WIFI_80211AX_4X4:
++            return 262143U;
++    }
++    return 65535U;
++}
++
++void ConfigureAdaptiveMinstrelManager(WifiHelper& wifi,
++                                      WifiStandardMode mode,
++                                      const std::string& nonUcMode,
++                                      uint32_t rtsThresh = 65535U) {
++    if (mode == WifiStandardMode::WIFI_80211A_1X1) {
++        wifi.SetRemoteStationManager("ns3::MinstrelWifiManager",
++                                     "NonUnicastMode", StringValue(nonUcMode),
++                                     "RtsCtsThreshold", UintegerValue(rtsThresh),
++                                     "MaxSlrc", UintegerValue(5),
++                                     "MaxSsrc", UintegerValue(5));
++    } else {
++        wifi.SetRemoteStationManager("ns3::MinstrelHtWifiManager",
++                                     "NonUnicastMode", StringValue(nonUcMode),
++                                     "UseLatestAmendmentOnly", BooleanValue(true),
++                                     "RtsCtsThreshold", UintegerValue(rtsThresh),
++                                     "MaxSlrc", UintegerValue(5),
++                                     "MaxSsrc", UintegerValue(5));
++    }
+ }
+ 
+ void ConfigureApTxopMode(Ptr<WifiMac> wifiMac, const ApCellSpec& spec) {
+-    if (!wifiMac) {
++    if (!wifiMac || !wifiMac->GetQosSupported()) {
+         return;
+     }
+     if (spec.useStandardWmmMac) {
+@@ -630,8 +733,6 @@ InstalledWifiAp NonSdnWifiApHelper::InstallNonSdnAp(Ptr<Node> apNode,
+     EnsureConstantPositionMobility(apNode, spec.position);
+ 
+     WifiHelper wifi;
+-    wifi.SetStandard(WIFI_STANDARD_80211n);
+-
+     SpectrumWifiPhyHelper phy;
+     phy.SetChannel(channel);
+     phy.Set("ChannelSettings", StringValue(MakeChannelSettings5Ghz(spec.wifiChannelNum)));
+@@ -639,51 +740,92 @@ InstalledWifiAp NonSdnWifiApHelper::InstallNonSdnAp(Ptr<Node> apNode,
+     phy.Set("TxPowerEnd", DoubleValue(spec.txPowerDbm));
+     phy.SetErrorRateModel("ns3::TableBasedErrorRateModel");
+ 
+-    if (!spec.enableMulticastToUnicast) {
+-        if (spec.enableCoHostedUnicastAmpdu) {
++    uint32_t beMaxAmpdu = 0U;
++    uint8_t beBaThresh  = 0U;
++
++    if (spec.wifiStandard == WifiStandardMode::WIFI_V2_DEFAULT_80211N) {
++        wifi.SetStandard(WIFI_STANDARD_80211n);
++        if (!spec.enableMulticastToUnicast) {
++            if (spec.enableCoHostedUnicastAmpdu) {
++                wifi.SetRemoteStationManager("ns3::MinstrelHtWifiManager",
++                                             "NonUnicastMode", StringValue(spec.mcDataMode),
++                                             "MaxSlrc", UintegerValue(5),
++                                             "MaxSsrc", UintegerValue(5));
++            } else {
++                wifi.SetRemoteStationManager("ns3::ConstantRateWifiManager",
++                                             "DataMode", StringValue("HtMcs6"),
++                                             "ControlMode", StringValue("OfdmRate24Mbps"),
++                                             "NonUnicastMode", StringValue(spec.mcDataMode),
++                                             "MaxSlrc", UintegerValue(5),
++                                             "MaxSsrc", UintegerValue(5));
++            }
++        } else if (spec.m2uUseAutoRate) {
+             wifi.SetRemoteStationManager("ns3::MinstrelHtWifiManager",
+                                          "NonUnicastMode", StringValue(spec.mcDataMode),
+                                          "MaxSlrc", UintegerValue(5),
+                                          "MaxSsrc", UintegerValue(5));
+         } else {
+             wifi.SetRemoteStationManager("ns3::ConstantRateWifiManager",
+-                                         "DataMode", StringValue("HtMcs6"),
++                                         "DataMode", StringValue(spec.m2uUnicastMode),
+                                          "ControlMode", StringValue("OfdmRate24Mbps"),
+                                          "NonUnicastMode", StringValue(spec.mcDataMode),
+                                          "MaxSlrc", UintegerValue(5),
+                                          "MaxSsrc", UintegerValue(5));
+         }
+-    } else if (spec.m2uUseAutoRate) {
+-        wifi.SetRemoteStationManager("ns3::MinstrelHtWifiManager",
+-                                     "NonUnicastMode", StringValue(spec.mcDataMode),
+-                                     "MaxSlrc", UintegerValue(5),
+-                                     "MaxSsrc", UintegerValue(5));
++
++        if (spec.enableCoHostedUnicastAmpdu) {
++            beMaxAmpdu = 65535U;
++        } else if (spec.enableMulticastToUnicast) {
++            beMaxAmpdu = 16962U;
++        }
++        beBaThresh = (spec.enableMulticastToUnicast || spec.enableCoHostedUnicastAmpdu) ? 1U : 0U;
+     } else {
+-        wifi.SetRemoteStationManager("ns3::ConstantRateWifiManager",
+-                                     "DataMode", StringValue(spec.m2uUnicastMode),
+-                                     "ControlMode", StringValue("OfdmRate24Mbps"),
+-                                     "NonUnicastMode", StringValue(spec.mcDataMode),
+-                                     "MaxSlrc", UintegerValue(5),
+-                                     "MaxSsrc", UintegerValue(5));
++        const WifiStandard stdEnum = ResolveWifiStandard(spec.wifiStandard);
++        const uint8_t nssMax       = ResolveMaxSpatialStreams(spec.wifiStandard);
++        const std::string nonUcMode =
++            ResolveMulticastNonUnicastMode(spec.wifiStandard, spec.mcDataMode);
++        const std::string ctrlMode = ResolveControlMode(spec.wifiStandard);
++
++        wifi.SetStandard(stdEnum);
++        phy.Set("Antennas", UintegerValue(nssMax));
++        phy.Set("MaxSupportedTxSpatialStreams", UintegerValue(nssMax));
++        phy.Set("MaxSupportedRxSpatialStreams", UintegerValue(nssMax));
++
++        if (spec.enableMulticastToUnicast && !spec.m2uUseAutoRate) {
++            wifi.SetRemoteStationManager("ns3::ConstantRateWifiManager",
++                                         "DataMode", StringValue(spec.m2uUnicastMode),
++                                         "ControlMode", StringValue(ctrlMode),
++                                         "NonUnicastMode", StringValue(nonUcMode),
++                                         "MaxSlrc", UintegerValue(5),
++                                         "MaxSsrc", UintegerValue(5));
++        } else {
++            ConfigureAdaptiveMinstrelManager(wifi, spec.wifiStandard, nonUcMode);
++        }
++
++        beMaxAmpdu = ResolveDefaultMaxAmpduSize(spec.wifiStandard);
++        beBaThresh = (spec.wifiStandard == WifiStandardMode::WIFI_80211A_1X1) ? 0U : 1U;
+     }
+ 
++    const bool qosSupported =
++        (spec.wifiStandard == WifiStandardMode::WIFI_V2_DEFAULT_80211N) ||
++        (spec.wifiStandard != WifiStandardMode::WIFI_80211A_1X1);
++
+     WifiMacHelper mac;
+-    uint32_t beMaxAmpdu = 0U;
+-    if (spec.enableCoHostedUnicastAmpdu) {
+-        beMaxAmpdu = 65535U;
+-    } else if (spec.enableMulticastToUnicast) {
+-        beMaxAmpdu = 16962U;
+-    }
+-    const uint8_t beBaThresh =
+-        (spec.enableMulticastToUnicast || spec.enableCoHostedUnicastAmpdu) ? 1U : 0U;
+-
+-    mac.SetType("ns3::ApWifiMac",
+-                "Ssid", SsidValue(Ssid("SDN-Multicast-SSID")),
+-                "BeaconInterval", TimeValue(spec.beaconInterval),
+-                "BeaconGeneration", BooleanValue(true),
+-                "QosSupported", BooleanValue(true),
+-                "BE_MaxAmpduSize", UintegerValue(beMaxAmpdu),
+-                "BE_BlockAckThreshold", UintegerValue(beBaThresh));
++    if (qosSupported) {
++        mac.SetType("ns3::ApWifiMac",
++                    "Ssid", SsidValue(Ssid("SDN-Multicast-SSID")),
++                    "BeaconInterval", TimeValue(spec.beaconInterval),
++                    "BeaconGeneration", BooleanValue(true),
++                    "QosSupported", BooleanValue(true),
++                    "BE_MaxAmpduSize", UintegerValue(beMaxAmpdu),
++                    "BE_BlockAckThreshold", UintegerValue(beBaThresh));
++    } else {
++        mac.SetType("ns3::ApWifiMac",
++                    "Ssid", SsidValue(Ssid("SDN-Multicast-SSID")),
++                    "BeaconInterval", TimeValue(spec.beaconInterval),
++                    "BeaconGeneration", BooleanValue(true),
++                    "QosSupported", BooleanValue(false));
++    }
+ 
+     NetDeviceContainer apWifiDevs = wifi.Install(phy, mac, apNode);
+     Ptr<WifiNetDevice> wifiDev = DynamicCast<WifiNetDevice>(apWifiDevs.Get(0));
+@@ -699,7 +841,7 @@ InstalledWifiAp NonSdnWifiApHelper::InstallNonSdnAp(Ptr<Node> apNode,
+     installed.wifiDev    = wifiDev;
+ 
+     if (!spec.enableMulticastToUnicast) {
+-        if (spec.useStandardWmmMac) {
++        if (spec.useStandardWmmMac && qosSupported) {
+             Ptr<WmmDscpClassifierHook> dscpHook = CreateObject<WmmDscpClassifierHook>();
+             dscpHook->Install(apNode, wiredCsmaPort);
+             apNode->AggregateObject(dscpHook);
+@@ -723,7 +865,8 @@ NetDeviceContainer NonSdnWifiApHelper::InstallUeWifiStas(NodeContainer ueNodes,
+                                                          Ptr<MultiModelSpectrumChannel> channel,
+                                                          uint16_t initialChannelNum,
+                                                          const std::string& uplinkDataMode,
+-                                                         double txPowerDbm) {
++                                                         double txPowerDbm,
++                                                         WifiStandardMode wifiStandard) {
+     NetDeviceContainer staDevs;
+     if (ueNodes.GetN() == 0) {
+         return staDevs;
+@@ -731,8 +874,6 @@ NetDeviceContainer NonSdnWifiApHelper::InstallUeWifiStas(NodeContainer ueNodes,
+     NS_ASSERT(channel);
+ 
+     WifiHelper wifi;
+-    wifi.SetStandard(WIFI_STANDARD_80211n);
+-
+     SpectrumWifiPhyHelper phy;
+     phy.SetChannel(channel);
+     phy.Set("ChannelSettings", StringValue(MakeChannelSettings5Ghz(initialChannelNum)));
+@@ -740,18 +881,44 @@ NetDeviceContainer NonSdnWifiApHelper::InstallUeWifiStas(NodeContainer ueNodes,
+     phy.Set("TxPowerEnd", DoubleValue(txPowerDbm));
+     phy.SetErrorRateModel("ns3::TableBasedErrorRateModel");
+ 
+-    wifi.SetRemoteStationManager("ns3::ConstantRateWifiManager",
+-                                 "DataMode", StringValue(uplinkDataMode),
+-                                 "ControlMode", StringValue("OfdmRate24Mbps"),
+-                                 "NonUnicastMode", StringValue(uplinkDataMode),
+-                                 "MaxSlrc", UintegerValue(5),
+-                                 "MaxSsrc", UintegerValue(5));
+-
+     WifiMacHelper mac;
+-    mac.SetType("ns3::StaWifiMac",
+-                "Ssid", SsidValue(Ssid("SDN-Multicast-SSID")),
+-                "ActiveProbing", BooleanValue(true),
+-                "QosSupported", BooleanValue(true));
++    if (wifiStandard == WifiStandardMode::WIFI_V2_DEFAULT_80211N) {
++        wifi.SetStandard(WIFI_STANDARD_80211n);
++        wifi.SetRemoteStationManager("ns3::ConstantRateWifiManager",
++                                     "DataMode", StringValue(uplinkDataMode),
++                                     "ControlMode", StringValue("OfdmRate24Mbps"),
++                                     "NonUnicastMode", StringValue(uplinkDataMode),
++                                     "MaxSlrc", UintegerValue(5),
++                                     "MaxSsrc", UintegerValue(5));
++        mac.SetType("ns3::StaWifiMac",
++                    "Ssid", SsidValue(Ssid("SDN-Multicast-SSID")),
++                    "ActiveProbing", BooleanValue(true),
++                    "QosSupported", BooleanValue(true));
++    } else {
++        const std::string ulMode   = ResolveMulticastNonUnicastMode(wifiStandard, uplinkDataMode);
++        const std::string ctrlMode = ResolveControlMode(wifiStandard);
++        wifi.SetStandard(ResolveWifiStandard(wifiStandard));
++        phy.Set("Antennas", UintegerValue(1));
++        phy.Set("MaxSupportedTxSpatialStreams", UintegerValue(1));
++        phy.Set("MaxSupportedRxSpatialStreams", UintegerValue(1));
++        wifi.SetRemoteStationManager("ns3::ConstantRateWifiManager",
++                                     "DataMode", StringValue(ulMode),
++                                     "ControlMode", StringValue(ctrlMode),
++                                     "NonUnicastMode", StringValue(ulMode),
++                                     "MaxSlrc", UintegerValue(5),
++                                     "MaxSsrc", UintegerValue(5));
++        if (wifiStandard == WifiStandardMode::WIFI_80211A_1X1) {
++            mac.SetType("ns3::StaWifiMac",
++                        "Ssid", SsidValue(Ssid("SDN-Multicast-SSID")),
++                        "ActiveProbing", BooleanValue(true),
++                        "QosSupported", BooleanValue(false));
++        } else {
++            mac.SetType("ns3::StaWifiMac",
++                        "Ssid", SsidValue(Ssid("SDN-Multicast-SSID")),
++                        "ActiveProbing", BooleanValue(true),
++                        "QosSupported", BooleanValue(true));
++        }
++    }
+ 
+     staDevs = wifi.Install(phy, mac, ueNodes);
+     for (uint32_t i = 0; i < staDevs.GetN(); ++i) {
+@@ -775,15 +942,13 @@ InstalledUnicastLink NonSdnWifiApHelper::InstallUnicastCompetitor(
+     const std::string ssidStr =
+         spec.dedicatedAp ? "SDN-Unicast-Competitor-SSID" : "SDN-Multicast-SSID";
+     const uint32_t rtsThresh = spec.enableRtsCts ? 100U : 65535U;
+-    const uint32_t maxAmpduBytes =
++    uint32_t maxAmpduBytes =
+         (spec.enableBlockAck && spec.ampduSubframes > 1)
+             ? static_cast<uint32_t>(spec.ampduSubframes) * (spec.udpPayloadBytes + 72U)
+             : 0U;
+-    const uint8_t baThresh = spec.enableBlockAck ? 1U : 0U;
++    uint8_t baThresh = spec.enableBlockAck ? 1U : 0U;
+ 
+     WifiHelper wifi;
+-    wifi.SetStandard(WIFI_STANDARD_80211n);
+-
+     SpectrumWifiPhyHelper phy;
+     phy.SetChannel(channel);
+     phy.Set("ChannelSettings", StringValue(MakeChannelSettings5Ghz(spec.wifiChannelNum)));
+@@ -791,24 +956,51 @@ InstalledUnicastLink NonSdnWifiApHelper::InstallUnicastCompetitor(
+     phy.Set("TxPowerEnd", DoubleValue(spec.txPowerDbm));
+     phy.SetErrorRateModel("ns3::TableBasedErrorRateModel");
+ 
+-    wifi.SetRemoteStationManager("ns3::ConstantRateWifiManager",
+-                                 "DataMode", StringValue(spec.ucDataMode),
+-                                 "ControlMode", StringValue("OfdmRate24Mbps"),
+-                                 "NonUnicastMode", StringValue("OfdmRate24Mbps"),
+-                                 "RtsCtsThreshold", UintegerValue(rtsThresh),
+-                                 "MaxSlrc", UintegerValue(5),
+-                                 "MaxSsrc", UintegerValue(5));
++    if (spec.wifiStandard == WifiStandardMode::WIFI_V2_DEFAULT_80211N) {
++        wifi.SetStandard(WIFI_STANDARD_80211n);
++        wifi.SetRemoteStationManager("ns3::ConstantRateWifiManager",
++                                     "DataMode", StringValue(spec.ucDataMode),
++                                     "ControlMode", StringValue("OfdmRate24Mbps"),
++                                     "NonUnicastMode", StringValue("OfdmRate24Mbps"),
++                                     "RtsCtsThreshold", UintegerValue(rtsThresh),
++                                     "MaxSlrc", UintegerValue(5),
++                                     "MaxSsrc", UintegerValue(5));
++    } else {
++        const uint8_t nssMax = ResolveMaxSpatialStreams(spec.wifiStandard);
++        wifi.SetStandard(ResolveWifiStandard(spec.wifiStandard));
++        phy.Set("Antennas", UintegerValue(nssMax));
++        phy.Set("MaxSupportedTxSpatialStreams", UintegerValue(nssMax));
++        phy.Set("MaxSupportedRxSpatialStreams", UintegerValue(nssMax));
++        ConfigureAdaptiveMinstrelManager(
++            wifi, spec.wifiStandard, ResolveControlMode(spec.wifiStandard), rtsThresh);
++        if (spec.wifiStandard == WifiStandardMode::WIFI_80211A_1X1) {
++            maxAmpduBytes = 0U;
++            baThresh      = 0U;
++        }
++    }
++
++    const bool qosSupported =
++        (spec.wifiStandard == WifiStandardMode::WIFI_V2_DEFAULT_80211N) ||
++        (spec.wifiStandard != WifiStandardMode::WIFI_80211A_1X1);
+ 
+     if (spec.dedicatedAp) {
+         EnsureConstantPositionMobility(txApOrServerNode, spec.apPosition);
+         WifiMacHelper apMac;
+-        apMac.SetType("ns3::ApWifiMac",
+-                      "Ssid", SsidValue(Ssid(ssidStr)),
+-                      "BeaconInterval", TimeValue(MicroSeconds(102400)),
+-                      "BeaconGeneration", BooleanValue(true),
+-                      "QosSupported", BooleanValue(true),
+-                      "BE_MaxAmpduSize", UintegerValue(maxAmpduBytes),
+-                      "BE_BlockAckThreshold", UintegerValue(baThresh));
++        if (qosSupported) {
++            apMac.SetType("ns3::ApWifiMac",
++                          "Ssid", SsidValue(Ssid(ssidStr)),
++                          "BeaconInterval", TimeValue(MicroSeconds(102400)),
++                          "BeaconGeneration", BooleanValue(true),
++                          "QosSupported", BooleanValue(true),
++                          "BE_MaxAmpduSize", UintegerValue(maxAmpduBytes),
++                          "BE_BlockAckThreshold", UintegerValue(baThresh));
++        } else {
++            apMac.SetType("ns3::ApWifiMac",
++                          "Ssid", SsidValue(Ssid(ssidStr)),
++                          "BeaconInterval", TimeValue(MicroSeconds(102400)),
++                          "BeaconGeneration", BooleanValue(true),
++                          "QosSupported", BooleanValue(false));
++        }
+ 
+         NetDeviceContainer apDevs = wifi.Install(phy, apMac, txApOrServerNode);
+         out.txWifiDev = DynamicCast<WifiNetDevice>(apDevs.Get(0));
+@@ -825,12 +1017,19 @@ InstalledUnicastLink NonSdnWifiApHelper::InstallUnicastCompetitor(
+ 
+     EnsureConstantPositionMobility(rxStaNode, spec.staPosition);
+     WifiMacHelper staMac;
+-    staMac.SetType("ns3::StaWifiMac",
+-                   "Ssid", SsidValue(Ssid(ssidStr)),
+-                   "ActiveProbing", BooleanValue(true),
+-                   "QosSupported", BooleanValue(true),
+-                   "BE_MaxAmpduSize", UintegerValue(maxAmpduBytes),
+-                   "BE_BlockAckThreshold", UintegerValue(baThresh));
++    if (qosSupported) {
++        staMac.SetType("ns3::StaWifiMac",
++                       "Ssid", SsidValue(Ssid(ssidStr)),
++                       "ActiveProbing", BooleanValue(true),
++                       "QosSupported", BooleanValue(true),
++                       "BE_MaxAmpduSize", UintegerValue(maxAmpduBytes),
++                       "BE_BlockAckThreshold", UintegerValue(baThresh));
++    } else {
++        staMac.SetType("ns3::StaWifiMac",
++                       "Ssid", SsidValue(Ssid(ssidStr)),
++                       "ActiveProbing", BooleanValue(true),
++                       "QosSupported", BooleanValue(false));
++    }
+ 
+     NetDeviceContainer staDevs = wifi.Install(phy, staMac, rxStaNode);
+     out.rxWifiDev = DynamicCast<WifiNetDevice>(staDevs.Get(0));
+@@ -872,7 +1071,8 @@ InstalledMultiClientUnicast NonSdnWifiApHelper::InstallCoHostedMultiClientUnicas
+     Time startTime,
+     Time stopTime,
+     bool useBulkSendTcp,
+-    double probeIntervalSec) {
++    double probeIntervalSec,
++    WifiStandardMode wifiStandard) {
+     NS_ASSERT(unicastServerNode && channel);
+     InstalledMultiClientUnicast out;
+     out.stats = Create<CoHostedUnicastStats>();
+@@ -884,35 +1084,96 @@ InstalledMultiClientUnicast NonSdnWifiApHelper::InstallCoHostedMultiClientUnicas
+ 
+     out.staNodes.Create(numClients);
+     constexpr double kPi = 3.14159265358979323846;
+-    for (uint32_t k = 0; k < numClients; ++k) {
+-        const double radius = 3.0 + 3.0 * static_cast<double>(k % 4U);
+-        const double angle  = (2.0 * kPi * static_cast<double>(k)) /
+-                              static_cast<double>(std::max<uint32_t>(1U, numClients));
+-        const Vector pos(cellCenterPos.x + radius * std::cos(angle),
+-                         cellCenterPos.y + radius * std::sin(angle),
+-                         1.2);
+-        EnsureConstantPositionMobility(out.staNodes.Get(k), pos);
++    if (wifiStandard == WifiStandardMode::WIFI_V2_DEFAULT_80211N) {
++        for (uint32_t k = 0; k < numClients; ++k) {
++            const double radius = 3.0 + 3.0 * static_cast<double>(k % 4U);
++            const double angle  = (2.0 * kPi * static_cast<double>(k)) /
++                                  static_cast<double>(std::max<uint32_t>(1U, numClients));
++            const Vector pos(cellCenterPos.x + radius * std::cos(angle),
++                             cellCenterPos.y + radius * std::sin(angle),
++                             1.2);
++            EnsureConstantPositionMobility(out.staNodes.Get(k), pos);
++        }
++    } else {
++        Ptr<UniformRandomVariable> rng  = CreateObject<UniformRandomVariable>();
++        Ptr<ListPositionAllocator> posAlloc = CreateObject<ListPositionAllocator>();
++        const double floorBase = (cellCenterPos.z >= 3.5) ? 3.5 : 0.0;
++        for (uint32_t k = 0; k < numClients; ++k) {
++            const double r     = 14.0 * std::sqrt(rng->GetValue(0.0, 1.0));
++            const double theta = rng->GetValue(0.0, 2.0 * kPi);
++            const double zInit = rng->GetValue(floorBase + 0.85, floorBase + 1.75);
++            posAlloc->Add(Vector(cellCenterPos.x + r * std::cos(theta),
++                                 cellCenterPos.y + r * std::sin(theta),
++                                 zInit));
++        }
++
++        MobilityHelper mob;
++        mob.SetPositionAllocator(posAlloc);
++        mob.SetMobilityModel(
++            "ns3::GaussMarkovMobilityModel",
++            "Bounds", BoxValue(Box(cellCenterPos.x - 16.0,
++                                   cellCenterPos.x + 16.0,
++                                   cellCenterPos.y - 16.0,
++                                   cellCenterPos.y + 16.0,
++                                   floorBase + 0.8,
++                                   floorBase + 1.8)),
++            "TimeStep", TimeValue(Seconds(0.5)),
++            "Alpha", DoubleValue(0.85),
++            "MeanVelocity", StringValue("ns3::UniformRandomVariable[Min=0.8|Max=1.5]"),
++            "MeanDirection", StringValue("ns3::UniformRandomVariable[Min=0.0|Max=6.283185307]"),
++            "MeanPitch", StringValue("ns3::UniformRandomVariable[Min=-0.03|Max=0.03]"),
++            "NormalVelocity",
++            StringValue("ns3::NormalRandomVariable[Mean=0.0|Variance=0.06|Bound=0.25]"),
++            "NormalDirection",
++            StringValue("ns3::NormalRandomVariable[Mean=0.0|Variance=0.12|Bound=0.35]"),
++            "NormalPitch",
++            StringValue("ns3::NormalRandomVariable[Mean=0.0|Variance=0.0016|Bound=0.04]"));
++        mob.Install(out.staNodes);
+     }
+ 
+     WifiHelper wifi;
+-    wifi.SetStandard(WIFI_STANDARD_80211n);
+-
+     SpectrumWifiPhyHelper phy;
+     phy.SetChannel(channel);
+     phy.Set("ChannelSettings", StringValue(MakeChannelSettings5Ghz(wifiChannelNum)));
+     phy.SetErrorRateModel("ns3::TableBasedErrorRateModel");
+ 
+-    wifi.SetRemoteStationManager("ns3::MinstrelHtWifiManager",
+-                                 "MaxSlrc", UintegerValue(5),
+-                                 "MaxSsrc", UintegerValue(5));
++    uint32_t maxAmpduSize = 65535U;
++    uint8_t baThresh      = 1U;
++    if (wifiStandard == WifiStandardMode::WIFI_V2_DEFAULT_80211N) {
++        wifi.SetStandard(WIFI_STANDARD_80211n);
++        wifi.SetRemoteStationManager("ns3::MinstrelHtWifiManager",
++                                     "MaxSlrc", UintegerValue(5),
++                                     "MaxSsrc", UintegerValue(5));
++    } else {
++        const uint8_t nssMax = ResolveMaxSpatialStreams(wifiStandard);
++        wifi.SetStandard(ResolveWifiStandard(wifiStandard));
++        phy.Set("Antennas", UintegerValue(nssMax));
++        phy.Set("MaxSupportedTxSpatialStreams", UintegerValue(nssMax));
++        phy.Set("MaxSupportedRxSpatialStreams", UintegerValue(nssMax));
++        ConfigureAdaptiveMinstrelManager(
++            wifi, wifiStandard, ResolveMulticastNonUnicastMode(wifiStandard, "HtMcs2"));
++        maxAmpduSize = ResolveDefaultMaxAmpduSize(wifiStandard);
++        baThresh     = (wifiStandard == WifiStandardMode::WIFI_80211A_1X1) ? 0U : 1U;
++    }
++
++    const bool qosSupported =
++        (wifiStandard == WifiStandardMode::WIFI_V2_DEFAULT_80211N) ||
++        (wifiStandard != WifiStandardMode::WIFI_80211A_1X1);
+ 
+     WifiMacHelper mac;
+-    mac.SetType("ns3::StaWifiMac",
+-                "Ssid", SsidValue(Ssid(ssidName)),
+-                "ActiveProbing", BooleanValue(true),
+-                "QosSupported", BooleanValue(true),
+-                "BE_MaxAmpduSize", UintegerValue(65535U),
+-                "BE_BlockAckThreshold", UintegerValue(1U));
++    if (qosSupported) {
++        mac.SetType("ns3::StaWifiMac",
++                    "Ssid", SsidValue(Ssid(ssidName)),
++                    "ActiveProbing", BooleanValue(true),
++                    "QosSupported", BooleanValue(true),
++                    "BE_MaxAmpduSize", UintegerValue(maxAmpduSize),
++                    "BE_BlockAckThreshold", UintegerValue(baThresh));
++    } else {
++        mac.SetType("ns3::StaWifiMac",
++                    "Ssid", SsidValue(Ssid(ssidName)),
++                    "ActiveProbing", BooleanValue(true),
++                    "QosSupported", BooleanValue(false));
++    }
+ 
+     out.staWifiDevs = wifi.Install(phy, mac, out.staNodes);
+     for (uint32_t k = 0; k < out.staWifiDevs.GetN(); ++k) {
+@@ -1003,13 +1264,22 @@ double NonSdnWifiApHelper::GetApDownlinkQueueOccupancy(const InstalledWifiAp& ap
+     if (!wifiMac) {
+         return 0.0;
+     }
+-    PointerValue ptr;
+-    wifiMac->GetAttribute("BE_Txop", ptr);
+-    Ptr<QosTxop> beTxop = ptr.Get<QosTxop>();
+-    if (!beTxop) {
+-        return 0.0;
++    Ptr<WifiMacQueue> q;
++    if (wifiMac->GetQosSupported()) {
++        PointerValue ptr;
++        wifiMac->GetAttribute("BE_Txop", ptr);
++        Ptr<QosTxop> beTxop = ptr.Get<QosTxop>();
++        if (beTxop) {
++            q = beTxop->GetWifiMacQueue();
++        }
++    } else {
++        PointerValue ptr;
++        wifiMac->GetAttribute("Txop", ptr);
++        Ptr<Txop> dcfTxop = ptr.Get<Txop>();
++        if (dcfTxop) {
++            q = dcfTxop->GetWifiMacQueue();
++        }
+     }
+-    Ptr<WifiMacQueue> q = beTxop->GetWifiMacQueue();
+     if (!q) {
+         return 0.0;
+     }
+diff --git a/contrib/sdn-multicast-fec/model/nonsdn-wifi-ap-helper.h b/contrib/sdn-multicast-fec/model/nonsdn-wifi-ap-helper.h
+index 6c7c9a7..34b66f4 100644
+--- a/contrib/sdn-multicast-fec/model/nonsdn-wifi-ap-helper.h
++++ b/contrib/sdn-multicast-fec/model/nonsdn-wifi-ap-helper.h
+@@ -33,6 +33,8 @@ struct ApCellSpec {
+     bool     useStandardWmmMac          = false; // True -> factory WMM BE (AIFSN=3,CW=15..1023,TXOP=0) + VI (AIFSN=2,CW=7..15,TXOP=3008us)
+     bool     enableCoHostedUnicastAmpdu = false; // True -> MinstrelHt + BE_MaxAmpduSize=65535 + BA=1 on AP
+     double   txPowerDbm                 = 16.0206; // Legacy NS-3 default; 18.0 dBm in ENTERPRISE_3D
++    // v3 backward-compatible multi-standard 802.11a/n/ac/ax extension
++    WifiStandardMode wifiStandard       = WifiStandardMode::WIFI_V2_DEFAULT_80211N;
+ };
+ 
+ struct UnicastCompetitorSpec {
+@@ -49,6 +51,8 @@ struct UnicastCompetitorSpec {
+     bool     enableBlockAck= true;  // \chi_{BA}
+     std::string offeredRate= "70Mbps"; // Saturated UDP load
+     double   txPowerDbm    = 16.0206; // Legacy NS-3 default; 18.0 dBm in ENTERPRISE_3D
++    // v3 backward-compatible multi-standard 802.11a/n/ac/ax extension
++    WifiStandardMode wifiStandard = WifiStandardMode::WIFI_V2_DEFAULT_80211N;
+ };
+ 
+ /**
+@@ -151,7 +155,8 @@ class NonSdnWifiApHelper {
+         Ptr<MultiModelSpectrumChannel> channel,
+         uint16_t initialChannelNum = 56,
+         const std::string& uplinkDataMode = "HtMcs2",
+-        double txPowerDbm = 16.0206);
++        double txPowerDbm = 16.0206,
++        WifiStandardMode wifiStandard = WifiStandardMode::WIFI_V2_DEFAULT_80211N);
+ 
+     /** Install co-channel saturated unicast competition link (AP2 + STA or via wired server). */
+     static InstalledUnicastLink InstallUnicastCompetitor(
+@@ -166,7 +171,7 @@ class NonSdnWifiApHelper {
+ 
+     /**
+      * Install `numClients` co-hosted TCP-Cubic + low-rate UDP delay probe STAs on an existing
+-     * multicast AP cell (using MinstrelHtWifiManager + BE_MaxAmpduSize=65535), fed from `unicastServerNode`.
++     * multicast AP cell (using MinstrelHtWifiManager or IdealWifiManager), fed from `unicastServerNode`.
+      */
+     static InstalledMultiClientUnicast InstallCoHostedMultiClientUnicast(
+         Ptr<Node> unicastServerNode,
+@@ -183,7 +188,8 @@ class NonSdnWifiApHelper {
+         Time startTime = Seconds(1.0),
+         Time stopTime = Seconds(90.0),
+         bool useBulkSendTcp = true,
+-        double probeIntervalSec = 0.05);
++        double probeIntervalSec = 0.05,
++        WifiStandardMode wifiStandard = WifiStandardMode::WIFI_V2_DEFAULT_80211N);
+ 
+     /** Sample current AP downlink MAC queue occupancy fraction in [0, 1] (for ERED-FEC baseline). */
+     static double GetApDownlinkQueueOccupancy(const InstalledWifiAp& ap);
+diff --git a/contrib/sdn-multicast-fec/model/sdn-fec-controller.cc b/contrib/sdn-multicast-fec/model/sdn-fec-controller.cc
+index 51894c0..b2e1f14 100644
+--- a/contrib/sdn-multicast-fec/model/sdn-fec-controller.cc
++++ b/contrib/sdn-multicast-fec/model/sdn-fec-controller.cc
+@@ -352,6 +352,20 @@ SdnFecController::UpdateDomainObservedAirtime(uint16_t channelNum,
+                                            std::clamp(rhoFbObserved, 0.0, 1.0)};
+ }
+ 
++void
++SdnFecController::UpdateFlowKPkt(uint16_t flowId, uint16_t newKPkt)
++{
++    if (newKPkt == 0)
++    {
++        return;
++    }
++    auto it = m_flows.find(flowId);
++    if (it != m_flows.end())
++    {
++        it->second.kPkt = newKPkt;
++    }
++}
++
+ int
+ SdnFecController::DpctlExecute(uint64_t dpId, const std::string& textCmd)
+ {
+diff --git a/contrib/sdn-multicast-fec/model/sdn-fec-controller.h b/contrib/sdn-multicast-fec/model/sdn-fec-controller.h
+index ecd0655..5668e0e 100644
+--- a/contrib/sdn-multicast-fec/model/sdn-fec-controller.h
++++ b/contrib/sdn-multicast-fec/model/sdn-fec-controller.h
+@@ -168,6 +168,7 @@ class SdnFecController : public OFSwitch13Controller
+                                           bool subscribed,
+                                           uint16_t repairLayers,
+                                           bool recompileNow = true);
++    void UpdateFlowKPkt(uint16_t flowId, uint16_t newKPkt);
+     uint32_t GetDiscoveredDirectedLinkCount() const;
+     uint32_t GetInstalledMulticastRuleCount(uint64_t dpId) const;
+     uint64_t GetTotalPacketInCount() const { return m_totalPacketInCount; }
+diff --git a/contrib/sdn-multicast-fec/model/telemetry-and-metrics.cc b/contrib/sdn-multicast-fec/model/telemetry-and-metrics.cc
+index ec0e912..5eb7be2 100644
+--- a/contrib/sdn-multicast-fec/model/telemetry-and-metrics.cc
++++ b/contrib/sdn-multicast-fec/model/telemetry-and-metrics.cc
+@@ -753,6 +753,15 @@ void GroundTruthMetricsCollector::RecordMulticastAduLatencyNs(uint32_t /*ueId*/,
+         m_mcastCleanCount++;
+     }
+     m_mcastAduLatencySumNs += latencyNs;
++    m_mcAduDelaysMs.push_back(static_cast<double>(latencyNs) / 1e6);
++}
++
++void GroundTruthMetricsCollector::RecordSenderCodecStats(uint32_t codecSwitchCount,
++                                                         uint64_t rs256BlocksEmitted,
++                                                         uint64_t rqBlocksEmitted) {
++    m_codecSwitchCount += codecSwitchCount;
++    m_rs256BlocksEmitted += rs256BlocksEmitted;
++    m_rqBlocksEmitted += rqBlocksEmitted;
+ }
+ 
+ void GroundTruthMetricsCollector::SetControlPlaneTrafficBytes(uint64_t bytes) {
+@@ -1151,6 +1160,22 @@ SimulationSummaryMetrics GroundTruthMetricsCollector::FinalizeAndExportCsv(
+              static_cast<double>(m_mcastTotalAduCount)) /
+             1e6;
+     }
++    if (!m_mcAduDelaysMs.empty()) {
++        std::sort(m_mcAduDelaysMs.begin(), m_mcAduDelaysMs.end());
++        const auto quantileAt = [&](double q) -> double {
++            const size_t n = m_mcAduDelaysMs.size();
++            const size_t rawIdx = static_cast<size_t>(std::ceil(q * static_cast<double>(n)));
++            const size_t idx = (rawIdx > 0) ? std::min(n - 1, rawIdx - 1) : 0;
++            return m_mcAduDelaysMs[idx];
++        };
++        summary.multicastP50AduDelayMs = quantileAt(0.50);
++        summary.multicastP95AduDelayMs = quantileAt(0.95);
++        summary.multicastP99AduDelayMs = quantileAt(0.99);
++    }
++
++    summary.codecSwitchCount   = m_codecSwitchCount;
++    summary.rs256BlocksEmitted = m_rs256BlocksEmitted;
++    summary.rqBlocksEmitted    = m_rqBlocksEmitted;
+ 
+     uint64_t ctrlBytes = m_ctrlPlaneBytesPostWarmup;
+     if (m_hasCtrlPlaneTotalOverride) {
+@@ -1191,7 +1216,10 @@ SimulationSummaryMetrics GroundTruthMetricsCollector::FinalizeAndExportCsv(
+                       "feedback_delivery_ratio,rho_cca_busy,rho_tx_mc_admin,rho_idle,"
+                       "total_wired_ingress_mbps,unicast_mean_delay_ms,unicast_p95_delay_ms,"
+                       "unicast_mean_jitter_ms,unicast_jain_fairness,multicast_clean_pass_ratio,"
+-                      "multicast_mean_adu_delay_ms,control_plane_total_kbps,openflow_mods_per_sec\n";
++                      "multicast_mean_adu_delay_ms,control_plane_total_kbps,openflow_mods_per_sec,"
++                      "multicast_p50_adu_delay_ms,multicast_p95_adu_delay_ms,"
++                      "multicast_p99_adu_delay_ms,codec_switch_count,"
++                      "rs256_blocks_emitted,rq_blocks_emitted\n";
+             sumOut << std::fixed << std::setprecision(6);
+             sumOut << runTag << "," << summary.simMeasuredDurationSec << ","
+                    << summary.unicastGoodputMbps << "," << summary.protectedCohortPreFecLoss << ","
+@@ -1204,6 +1232,9 @@ SimulationSummaryMetrics GroundTruthMetricsCollector::FinalizeAndExportCsv(
+                    << summary.unicastMeanJitterMs << "," << summary.unicastJainFairness << ","
+                    << summary.multicastCleanPassRatio << "," << summary.multicastMeanAduDelayMs
+                    << "," << summary.controlPlaneTotalKbps << "," << summary.openFlowModsPerSec
++                   << "," << summary.multicastP50AduDelayMs << "," << summary.multicastP95AduDelayMs
++                   << "," << summary.multicastP99AduDelayMs << "," << summary.codecSwitchCount
++                   << "," << summary.rs256BlocksEmitted << "," << summary.rqBlocksEmitted
+                    << "\n";
+         }
+     }
+diff --git a/contrib/sdn-multicast-fec/model/telemetry-and-metrics.h b/contrib/sdn-multicast-fec/model/telemetry-and-metrics.h
+index e6d3bcf..cc05fef 100644
+--- a/contrib/sdn-multicast-fec/model/telemetry-and-metrics.h
++++ b/contrib/sdn-multicast-fec/model/telemetry-and-metrics.h
+@@ -173,6 +173,13 @@ struct SimulationSummaryMetrics {
+     double multicastMeanAduDelayMs    = 0.0;
+     double controlPlaneTotalKbps      = 0.0;
+     double openFlowModsPerSec         = 0.0;
++    // v3 backward-compatible tail ADU latency & Option B codec metrics
++    double   multicastP50AduDelayMs   = 0.0;
++    double   multicastP95AduDelayMs   = 0.0;
++    double   multicastP99AduDelayMs   = 0.0;
++    uint32_t codecSwitchCount         = 0;
++    uint64_t rs256BlocksEmitted       = 0;
++    uint64_t rqBlocksEmitted          = 0;
+ };
+ 
+ /**
+@@ -228,6 +235,10 @@ class GroundTruthMetricsCollector : public Object {
+     void SetControlPlaneTrafficBytes(uint64_t bytes);
+     void AddControlPlaneBytes(uint64_t bytes);
+     void ReadSdnFlowMods(uint64_t totalFlowMods);
++    /** Accumulate Option B codec switching and per-codec emitted block counts across senders. */
++    void RecordSenderCodecStats(uint32_t codecSwitchCount,
++                                uint64_t rs256BlocksEmitted,
++                                uint64_t rqBlocksEmitted);
+ 
+     /** Finalise metrics at simulation end and export Tidy CSVs to `<outputDir>/<runTag>_*.csv`. */
+     SimulationSummaryMetrics FinalizeAndExportCsv(const std::string& outputDir,
+@@ -300,6 +311,11 @@ class GroundTruthMetricsCollector : public Object {
+     uint64_t m_mcastCleanCount           = 0;
+     uint64_t m_mcastTotalAduCount        = 0;
+     uint64_t m_mcastAduLatencySumNs      = 0;
++    std::vector<double> m_mcAduDelaysMs;
++
++    uint32_t m_codecSwitchCount          = 0;
++    uint64_t m_rs256BlocksEmitted        = 0;
++    uint64_t m_rqBlocksEmitted           = 0;
+ 
+     uint64_t m_ctrlPlaneBytesPostWarmup  = 0;
+     uint64_t m_ctrlPlaneTotalBytesOverride = 0;
+diff --git a/contrib/sdn-multicast-fec/model/topology-builder.cc b/contrib/sdn-multicast-fec/model/topology-builder.cc
+index 2bf244a..46f4ce8 100644
+--- a/contrib/sdn-multicast-fec/model/topology-builder.cc
++++ b/contrib/sdn-multicast-fec/model/topology-builder.cc
+@@ -101,15 +101,20 @@ void TopologyBuilder::PopulatePresetDefaults(TopologyBuildConfig& cfg) {
+     } else {
+         // Both T2_SEVEN_SWITCH_MULTI_AP_MESH and default T3_LEGACY_L2_STP_BASELINE
+         if (cfg.customLinks.empty()) {
+-            cfg.customLinks.push_back(WiredLinkSpec{1, 2, 1.0, "1Gbps", "100us", true});
+-            cfg.customLinks.push_back(WiredLinkSpec{1, 3, 1.0, "1Gbps", "100us", true});
+-            cfg.customLinks.push_back(WiredLinkSpec{2, 4, 1.0, "1Gbps", "100us", true});
+-            cfg.customLinks.push_back(WiredLinkSpec{2, 5, 1.0, "1Gbps", "100us", true});
+-            cfg.customLinks.push_back(WiredLinkSpec{3, 6, 1.0, "1Gbps", "100us", true});
+-            cfg.customLinks.push_back(WiredLinkSpec{3, 7, 1.0, "1Gbps", "100us", true});
+-            cfg.customLinks.push_back(WiredLinkSpec{2, 3, 1.5, "1Gbps", "100us", false});
+-            cfg.customLinks.push_back(WiredLinkSpec{4, 5, 1.5, "1Gbps", "100us", false});
+-            cfg.customLinks.push_back(WiredLinkSpec{6, 7, 1.5, "1Gbps", "100us", false});
++            const std::string coreRate  = cfg.useTia942CampusWiredProfile ? "10Gbps" : "1Gbps";
++            const std::string coreDelay = cfg.useTia942CampusWiredProfile ? "12.5us" : "100us";
++            const std::string aggRate   = cfg.useTia942CampusWiredProfile ? "10Gbps" : "1Gbps";
++            const std::string aggDelay  = cfg.useTia942CampusWiredProfile ? "8.6us" : "100us";
++
++            cfg.customLinks.push_back(WiredLinkSpec{1, 2, 1.0, coreRate, coreDelay, true});
++            cfg.customLinks.push_back(WiredLinkSpec{1, 3, 1.0, coreRate, coreDelay, true});
++            cfg.customLinks.push_back(WiredLinkSpec{2, 4, 1.0, aggRate, aggDelay, true});
++            cfg.customLinks.push_back(WiredLinkSpec{2, 5, 1.0, aggRate, aggDelay, true});
++            cfg.customLinks.push_back(WiredLinkSpec{3, 6, 1.0, aggRate, aggDelay, true});
++            cfg.customLinks.push_back(WiredLinkSpec{3, 7, 1.0, aggRate, aggDelay, true});
++            cfg.customLinks.push_back(WiredLinkSpec{2, 3, 1.5, aggRate, aggDelay, false});
++            cfg.customLinks.push_back(WiredLinkSpec{4, 5, 1.5, aggRate, aggDelay, false});
++            cfg.customLinks.push_back(WiredLinkSpec{6, 7, 1.5, aggRate, aggDelay, false});
+         }
+         if (cfg.customAps.empty()) {
+             ApCellSpec ap1;
+@@ -149,6 +154,17 @@ void TopologyBuilder::PopulatePresetDefaults(TopologyBuildConfig& cfg) {
+             ap.m2uUseAutoRate           = cfg.m2uUseAutoRate;
+         }
+     }
++
++    if (cfg.wifiStandard != WifiStandardMode::WIFI_V2_DEFAULT_80211N) {
++        for (auto& ap : cfg.customAps) {
++            if (ap.wifiStandard == WifiStandardMode::WIFI_V2_DEFAULT_80211N) {
++                ap.wifiStandard = cfg.wifiStandard;
++            }
++        }
++        if (cfg.unicastSpec.wifiStandard == WifiStandardMode::WIFI_V2_DEFAULT_80211N) {
++            cfg.unicastSpec.wifiStandard = cfg.wifiStandard;
++        }
++    }
+ }
+ 
+ BuiltTopology TopologyBuilder::Build(const TopologyBuildConfig& cfgIn,
+@@ -200,9 +216,11 @@ BuiltTopology TopologyBuilder::Build(const TopologyBuildConfig& cfgIn,
+         if (cfg.unicastSpec.dedicatedAp) {
+             result.unicastApNodes.Create(1);
+         }
+-        result.unicastServerNodes.Create(1);
+         result.unicastStaNodes.Create(1);
+     }
++    if (cfg.unicastSpec.enabled || cfg.createDedicatedCoHostedUnicastServer) {
++        result.unicastServerNodes.Create(1);
++    }
+ 
+     // Install InternetStackHelper ONLY on IPv4 end hosts (NEVER on switches, controller, or L2 APs!)
+     InternetStackHelper internet;
+@@ -212,8 +230,10 @@ BuiltTopology TopologyBuilder::Build(const TopologyBuildConfig& cfgIn,
+     }
+     internet.Install(result.telemetryServerNode);
+     internet.Install(result.ueNodes);
+-    if (cfg.unicastSpec.enabled) {
++    if (cfg.unicastSpec.enabled || cfg.createDedicatedCoHostedUnicastServer) {
+         internet.Install(result.unicastServerNodes);
++    }
++    if (cfg.unicastSpec.enabled) {
+         internet.Install(result.unicastStaNodes);
+     }
+ 
+@@ -277,14 +297,19 @@ BuiltTopology TopologyBuilder::Build(const TopologyBuildConfig& cfgIn,
+         result.wiredEdges.push_back(rev);
+     }
+ 
++    const bool isTia942 = cfg.useTia942CampusWiredProfile &&
++                          (cfg.preset != TopologyPreset::T1_TWO_AP_COCHANNEL_BENCHMARK);
++    const std::string edgeRate  = "1Gbps";
++    const std::string edgeDelay = isTia942 ? "4.5us" : "100us";
++
+     // 2. Wire Head-End Sender(s) -> Sw1
+     int32_t sw1SenderStpPortIdx = -1;
+     for (uint32_t s = 0; s < result.senderNodes.GetN(); ++s) {
+         NetDeviceContainer linkDevs = CreateFullDuplexCsmaLink(
+             result.senderNodes.Get(s),
+             result.switchNodes.Get(0),
+-            "1Gbps",
+-            "100us");
++            edgeRate,
++            edgeDelay);
+         Ptr<NetDevice> senderDev = linkDevs.Get(0);
+         Ptr<NetDevice> swPort    = linkDevs.Get(1);
+ 
+@@ -306,8 +331,8 @@ BuiltTopology TopologyBuilder::Build(const TopologyBuildConfig& cfgIn,
+         NetDeviceContainer inLink = CreateFullDuplexCsmaLink(
+             result.vnfNode,
+             result.switchNodes.Get(0),
+-            "1Gbps",
+-            "100us");
++            edgeRate,
++            edgeDelay);
+         vnfIngressDev = inLink.Get(0);
+         switchAllPorts[1].Add(inLink.Get(1));
+         switchStpPorts[1].Add(inLink.Get(1));
+@@ -315,8 +340,8 @@ BuiltTopology TopologyBuilder::Build(const TopologyBuildConfig& cfgIn,
+         NetDeviceContainer outLink = CreateFullDuplexCsmaLink(
+             result.vnfNode,
+             result.switchNodes.Get(0),
+-            "1Gbps",
+-            "100us");
++            edgeRate,
++            edgeDelay);
+         switchAllPorts[1].Add(outLink.Get(1));
+         switchStpPorts[1].Add(outLink.Get(1));
+         result.ingressAttachment = {1, switchAllPorts[1].GetN()};
+@@ -328,8 +353,8 @@ BuiltTopology TopologyBuilder::Build(const TopologyBuildConfig& cfgIn,
+         NetDeviceContainer telLink = CreateFullDuplexCsmaLink(
+             result.telemetryServerNode,
+             result.switchNodes.Get(0),
+-            "1Gbps",
+-            "100us");
++            edgeRate,
++            edgeDelay);
+         telemetryDev = telLink.Get(0);
+         switchAllPorts[1].Add(telLink.Get(1));
+         switchStpPorts[1].Add(telLink.Get(1));
+@@ -344,34 +369,36 @@ BuiltTopology TopologyBuilder::Build(const TopologyBuildConfig& cfgIn,
+         NetDeviceContainer apLink = CreateFullDuplexCsmaLink(
+             result.multicastApNodes.Get(static_cast<uint32_t>(idx)),
+             result.switchNodes.Get(sw - 1),
+-            "1Gbps",
+-            "100us");
++            edgeRate,
++            edgeDelay);
+         apWiredPorts[idx] = apLink.Get(0);
+         switchAllPorts[sw].Add(apLink.Get(1));
+         switchStpPorts[sw].Add(apLink.Get(1));
+         apAttachSwitchPort1Based[idx] = switchAllPorts[sw].GetN();
+     }
+ 
+-    // 6. Wire Unicast Competitor wired links (if enabled)
++    // 6. Wire Unicast Competitor / Dedicated Co-Hosted Unicast Server wired links (if enabled)
+     Ptr<NetDevice> ucServerDev;
+     Ptr<NetDevice> ucApWiredPort;
+-    if (cfg.unicastSpec.enabled) {
++    if (cfg.unicastSpec.enabled || cfg.createDedicatedCoHostedUnicastServer) {
+         const uint32_t ucSw = std::clamp(cfg.unicastSpec.attachSwitch, 1U, numSwitches);
++        const std::string ucSrvRate =
++            (!cfg.unicastSpec.enabled && isTia942) ? "10Gbps" : edgeRate;
+         NetDeviceContainer srvLink = CreateFullDuplexCsmaLink(
+             result.unicastServerNodes.Get(0),
+             result.switchNodes.Get(ucSw - 1),
+-            "1Gbps",
+-            "100us");
++            ucSrvRate,
++            edgeDelay);
+         ucServerDev = srvLink.Get(0);
+         switchAllPorts[ucSw].Add(srvLink.Get(1));
+         switchStpPorts[ucSw].Add(srvLink.Get(1));
+ 
+-        if (cfg.unicastSpec.dedicatedAp) {
++        if (cfg.unicastSpec.enabled && cfg.unicastSpec.dedicatedAp) {
+             NetDeviceContainer ucApLink = CreateFullDuplexCsmaLink(
+                 result.unicastApNodes.Get(0),
+                 result.switchNodes.Get(ucSw - 1),
+-                "1Gbps",
+-                "100us");
++                edgeRate,
++                edgeDelay);
+             ucApWiredPort = ucApLink.Get(0);
+             switchAllPorts[ucSw].Add(ucApLink.Get(1));
+             switchStpPorts[ucSw].Add(ucApLink.Get(1));
+@@ -502,7 +529,8 @@ BuiltTopology TopologyBuilder::Build(const TopologyBuildConfig& cfgIn,
+                 result.spectrumChannel,
+                 56,
+                 "HtMcs2",
+-                ueTxPowerDbm);
++                ueTxPowerDbm,
++                cfg.wifiStandard);
+         } else {
+             const std::vector<uint32_t> counts =
+                 ComputeUesPerAp(cfg.numUesTotal, cfg.customAps.size(), cfg.uesPerAp);
+@@ -518,7 +546,8 @@ BuiltTopology TopologyBuilder::Build(const TopologyBuildConfig& cfgIn,
+                         result.spectrumChannel,
+                         cfg.customAps[j].wifiChannelNum,
+                         "HtMcs2",
+-                        ueTxPowerDbm);
++                        ueTxPowerDbm,
++                        cfg.customAps[j].wifiStandard);
+                     result.ueWifiDevices.Add(sliceDevs);
+                 }
+             }
+@@ -582,6 +611,10 @@ BuiltTopology TopologyBuilder::Build(const TopologyBuildConfig& cfgIn,
+         AssignStaticIpv4Host(result.unicastStaNodes.Get(0),
+                              result.installedUnicast.rxWifiDev,
+                              ucStaIp);
++    } else if (cfg.createDedicatedCoHostedUnicastServer && ucServerDev) {
++        AssignStaticIpv4Host(result.unicastServerNodes.Get(0),
++                             ucServerDev,
++                             Ipv4Address("10.1.0.50"));
+     }
+ 
+     for (uint32_t u = 0; u < result.ueNodes.GetN(); ++u) {
+diff --git a/contrib/sdn-multicast-fec/model/topology-builder.h b/contrib/sdn-multicast-fec/model/topology-builder.h
+index 120bde9..abf9f13 100644
+--- a/contrib/sdn-multicast-fec/model/topology-builder.h
++++ b/contrib/sdn-multicast-fec/model/topology-builder.h
+@@ -54,6 +54,10 @@ struct TopologyBuildConfig {
+     bool               enableManagementControlLinks = false;
+     double             northboundDelayMs            = 1.0;
+     double             igmpGroupTimeoutSec          = 260.0;
++    // v3 backward-compatible TIA-942 wired profile & multi-standard Wi-Fi extensions
++    bool               useTia942CampusWiredProfile         = false;
++    WifiStandardMode   wifiStandard                        = WifiStandardMode::WIFI_V2_DEFAULT_80211N;
++    bool               createDedicatedCoHostedUnicastServer = false;
+ };
+ 
+ // Complete wired + wireless handles returned after construction
+diff --git a/contrib/sdn-multicast-fec/model/ue-fec-rx-and-mobility.cc b/contrib/sdn-multicast-fec/model/ue-fec-rx-and-mobility.cc
+index 0c0781d..0c35674 100644
+--- a/contrib/sdn-multicast-fec/model/ue-fec-rx-and-mobility.cc
++++ b/contrib/sdn-multicast-fec/model/ue-fec-rx-and-mobility.cc
+@@ -609,6 +609,12 @@ void UeMulticastFecClientApp::HandleMulticastSocketRead(Ptr<Socket> sock,
+                                                     flowId,
+                                                     blockId);
+         }
++        if (fecHdr.GetKPkt() > 0) {
++            buf.blockKPkt = fecHdr.GetKPkt();
++            if (buf.srcPresent.size() < buf.blockKPkt) {
++                buf.srcPresent.resize(buf.blockKPkt, false);
++            }
++        }
+ 
+         if (txTimeNs > 0) {
+             if (buf.earliestTxTimeNs == 0 || txTimeNs < buf.earliestTxTimeNs) {
+@@ -619,6 +625,12 @@ void UeMulticastFecClientApp::HandleMulticastSocketRead(Ptr<Socket> sock,
+             }
+         }
+ 
++        const uint8_t rxCodecId = fecHdr.GetCodecId();
++        if (!buf.hasCodecId || (buf.blockCodecId == 0U && rxCodecId != 0U)) {
++            buf.blockCodecId = rxCodecId;
++            buf.hasCodecId = true;
++        }
++
+         const uint16_t pktIdx = fecHdr.GetPktIdxInBlock();
+         if (!fecHdr.GetIsRepair()) {
+             const bool insertedSrc = buf.rxSrcPkts.insert(pktIdx).second;
+@@ -629,16 +641,31 @@ void UeMulticastFecClientApp::HandleMulticastSocketRead(Ptr<Socket> sock,
+                 buf.cleanSysLatenciesNs.push_back(nowNs - txTimeNs);
+             }
+         } else {
+-            buf.rxFecPkts.insert(pktIdx);
++            const bool insertedFec = buf.rxFecPkts.insert(pktIdx).second;
++            if (insertedFec) {
++                const uint32_t symBytes = std::max<uint32_t>(1U, st.flow.symbolSizeBits / 8U);
++                uint32_t gRepPkt = st.flow.gFec;
++                if (fecHdr.GetGSymbols() > 0) {
++                    gRepPkt = static_cast<uint32_t>(fecHdr.GetGSymbols());
++                } else if (st.flow.vbr3PackFactor > 1U && pkt->GetSize() >= symBytes) {
++                    gRepPkt = std::max<uint32_t>(1U, pkt->GetSize() / symBytes);
++                }
++                buf.rxFecSymbols += gRepPkt;
++            }
+         }
+ 
+         if (buf.firstDecodableRxTimeNs == 0) {
++            const uint16_t curKPkt = (buf.blockKPkt > 0) ? buf.blockKPkt : st.flow.kPkt;
++            const uint32_t fecSym =
++                (buf.rxFecSymbols > 0 || buf.rxFecPkts.empty())
++                    ? buf.rxFecSymbols
++                    : (static_cast<uint32_t>(st.flow.gFec) *
++                       static_cast<uint32_t>(buf.rxFecPkts.size()));
+             const uint32_t curSym =
+                 static_cast<uint32_t>(st.flow.gSrc) *
+-                    static_cast<uint32_t>(std::min<size_t>(buf.rxSrcPkts.size(), st.flow.kPkt)) +
+-                static_cast<uint32_t>(st.flow.gFec) *
+-                    static_cast<uint32_t>(buf.rxFecPkts.size());
+-            const uint32_t reqSym = static_cast<uint32_t>(st.flow.gSrc) * st.flow.kPkt;
++                    static_cast<uint32_t>(std::min<size_t>(buf.rxSrcPkts.size(), curKPkt)) +
++                fecSym;
++            const uint32_t reqSym = static_cast<uint32_t>(st.flow.gSrc) * curKPkt;
+             if (curSym >= reqSym) {
+                 buf.firstDecodableRxTimeNs = nowNs;
+             }
+@@ -737,26 +764,60 @@ void UeMulticastFecClientApp::EvaluateBlock(FlowRxState& st,
+         st.lastBlockActivityTime = Simulator::Now();
+     }
+ 
++    const uint16_t effKPkt = (buf.blockKPkt > 0) ? buf.blockKPkt : st.flow.kPkt;
+     const uint16_t evalApId = (buf.apId != 0) ? buf.apId : m_currentApId;
+     const uint32_t distinctSrcPkts =
+-        std::min<uint32_t>(static_cast<uint32_t>(buf.rxSrcPkts.size()), st.flow.kPkt);
++        std::min<uint32_t>(static_cast<uint32_t>(buf.rxSrcPkts.size()), effKPkt);
+     const uint32_t distinctFecPkts = static_cast<uint32_t>(buf.rxFecPkts.size());
+ 
++    const uint32_t effectiveFecSymbols =
++        (buf.rxFecSymbols > 0 || buf.rxFecPkts.empty())
++            ? buf.rxFecSymbols
++            : (static_cast<uint32_t>(st.flow.gFec) * distinctFecPkts);
+     const uint32_t distinctSymbols =
+-        static_cast<uint32_t>(st.flow.gSrc) * distinctSrcPkts +
+-        static_cast<uint32_t>(st.flow.gFec) * distinctFecPkts;
+-    const uint32_t kSymRequired = static_cast<uint32_t>(st.flow.gSrc) * st.flow.kPkt;
++        static_cast<uint32_t>(st.flow.gSrc) * distinctSrcPkts + effectiveFecSymbols;
++    const uint32_t kSymRequired = static_cast<uint32_t>(st.flow.gSrc) * effKPkt;
+ 
+     const double preFecErasure =
+-        st.flow.kPkt > 0
+-            ? std::clamp(1.0 - static_cast<double>(distinctSrcPkts) / static_cast<double>(st.flow.kPkt),
++        effKPkt > 0
++            ? std::clamp(1.0 - static_cast<double>(distinctSrcPkts) / static_cast<double>(effKPkt),
+                          0.0,
+                          1.0)
+             : 0.0;
+ 
+-    const bool recovered =
+-        m_codec ? m_codec->EvaluateBlockRecovery(distinctSymbols, kSymRequired, st.flow, m_rng)
+-                : (distinctSymbols >= kSymRequired);
++    bool recovered = false;
++    if (st.flow.enableOptionBCodecId) {
++        if (buf.blockCodecId == static_cast<uint8_t>(WireCodecId::CODEC_RS_256)) {
++            const uint32_t maxTotalSymInBlock =
++                static_cast<uint32_t>(effKPkt) * st.flow.gSrc +
++                static_cast<uint32_t>(st.flow.rMax) * st.flow.gFec;
++            recovered = Gf256CauchyBlockCodec::EvaluateRs256SubBlockRecovery(
++                distinctSymbols,
++                kSymRequired,
++                maxTotalSymInBlock,
++                st.flow.rs256MaxN,
++                m_rng);
++        } else {
++            const int32_t deltaSym =
++                static_cast<int32_t>(distinctSymbols) - static_cast<int32_t>(kSymRequired);
++            const double pFail = Rfc6330KernelBlockCodec::ComputeFailureProbability(
++                deltaSym,
++                st.flow.kappaFec,
++                st.flow.betaFec,
++                FecCodecMode::RFC6330_SYMBOL_ACCURATE_KERNEL);
++            if (pFail <= 0.0) {
++                recovered = true;
++            } else if (pFail >= 1.0 || !m_rng) {
++                recovered = false;
++            } else {
++                recovered = (m_rng->GetValue(0.0, 1.0) >= pFail);
++            }
++        }
++    } else {
++        recovered =
++            m_codec ? m_codec->EvaluateBlockRecovery(distinctSymbols, kSymRequired, st.flow, m_rng)
++                    : (distinctSymbols >= kSymRequired);
++    }
+     const bool postFecFailed = !recovered;
+ 
+     st.completedBlocks++;
+@@ -768,17 +829,17 @@ void UeMulticastFecClientApp::EvaluateBlock(FlowRxState& st,
+     if (postFecFailed) {
+         st.epochFailedBlocks++;
+     }
+-    st.epochTotalSrcPkts += st.flow.kPkt;
+-    st.epochErasedSrcPkts += (st.flow.kPkt - distinctSrcPkts);
++    st.epochTotalSrcPkts += effKPkt;
++    st.epochErasedSrcPkts += (effKPkt - distinctSrcPkts);
+     st.epochSumSymbolSurplus +=
+         (static_cast<int64_t>(distinctSymbols) - static_cast<int64_t>(kSymRequired));
+-    const double erasedCnt = static_cast<double>(st.flow.kPkt - distinctSrcPkts);
++    const double erasedCnt = static_cast<double>(effKPkt - distinctSrcPkts);
+     st.epochSumErasedInBlk += erasedCnt;
+     st.epochSumErasedInBlkSq += (erasedCnt * erasedCnt);
+ 
+     // Record clean systematic ADU latency vs. repaired block recovery ADU latency
+     if (recovered) {
+-        if (distinctSrcPkts >= st.flow.kPkt && !buf.cleanSysLatenciesNs.empty()) {
++        if (distinctSrcPkts >= effKPkt && !buf.cleanSysLatenciesNs.empty()) {
+             for (uint64_t latNs : buf.cleanSysLatenciesNs) {
+                 m_cleanAduLatencySumNs += latNs;
+                 m_cleanAduCount++;
+@@ -786,7 +847,7 @@ void UeMulticastFecClientApp::EvaluateBlock(FlowRxState& st,
+                     m_aduLatencyCb(m_ueId, st.flow.flowId, latNs, true);
+                 }
+             }
+-        } else if (distinctSrcPkts < st.flow.kPkt && buf.earliestTxTimeNs > 0) {
++        } else if (distinctSrcPkts < effKPkt && buf.earliestTxTimeNs > 0) {
+             const uint64_t finishRxNs =
+                 (buf.firstDecodableRxTimeNs > 0) ? buf.firstDecodableRxTimeNs : buf.latestRxTimeNs;
+             if (finishRxNs >= buf.earliestTxTimeNs) {
+@@ -802,7 +863,7 @@ void UeMulticastFecClientApp::EvaluateBlock(FlowRxState& st,
+ 
+     // Burst erasure run-length accounting over systematic packet slots
+     uint16_t curRun = 0;
+-    for (uint16_t idx = 0; idx < st.flow.kPkt; ++idx) {
++    for (uint16_t idx = 0; idx < effKPkt; ++idx) {
+         const bool present = (idx < buf.srcPresent.size()) ? buf.srcPresent[idx] : false;
+         if (!present) {
+             curRun++;
+diff --git a/contrib/sdn-multicast-fec/model/ue-fec-rx-and-mobility.h b/contrib/sdn-multicast-fec/model/ue-fec-rx-and-mobility.h
+index 83cc5c1..e488c82 100644
+--- a/contrib/sdn-multicast-fec/model/ue-fec-rx-and-mobility.h
++++ b/contrib/sdn-multicast-fec/model/ue-fec-rx-and-mobility.h
+@@ -78,8 +78,12 @@ class UeMulticastFecClientApp : public Application {
+   private:
+     struct BlockBuffer {
+         uint16_t           apId = 0;
++        uint16_t           blockKPkt = 0;
++        uint8_t            blockCodecId = 0;
++        bool               hasCodecId = false;
+         std::set<uint16_t> rxSrcPkts;
+         std::set<uint16_t> rxFecPkts;
++        uint32_t           rxFecSymbols = 0;
+         std::vector<bool>  srcPresent;
+         std::vector<uint64_t> cleanSysLatenciesNs;
+         uint64_t           earliestTxTimeNs = 0;
+diff --git a/contrib/sdn-multicast-fec/model/wire-headers.cc b/contrib/sdn-multicast-fec/model/wire-headers.cc
+index 483c490..5f4792e 100644
+--- a/contrib/sdn-multicast-fec/model/wire-headers.cc
++++ b/contrib/sdn-multicast-fec/model/wire-headers.cc
+@@ -174,10 +174,22 @@ AlFecPayloadHeader::GetBlockCrc32() const
+     return m_blockCrc32;
+ }
+ 
++void
++AlFecPayloadHeader::SetCodecId(uint8_t codecId)
++{
++    m_codecId = codecId & 0x03U;
++}
++
++uint8_t
++AlFecPayloadHeader::GetCodecId() const
++{
++    return m_codecId;
++}
++
+ uint32_t
+ AlFecPayloadHeader::GetEffectiveHeaderBytes() const
+ {
+-    if (m_hdrBits <= 32U && m_flowId <= 63U)
++    if (m_hdrBits <= 32U && m_flowId <= 15U)
+     {
+         return 4U;
+     }
+@@ -196,7 +208,8 @@ AlFecPayloadHeader::Serialize(Buffer::Iterator start) const
+     const uint32_t hdrBytes = GetEffectiveHeaderBytes();
+     if (hdrBytes == 4U)
+     {
+-        const uint8_t b0 = static_cast<uint8_t>((m_isRepair ? 0x80U : 0x00U) | (m_flowId & 0x3FU));
++        const uint8_t b0 = static_cast<uint8_t>(
++            (m_isRepair ? 0x80U : 0x00U) | ((m_codecId & 0x03U) << 4U) | (m_flowId & 0x0FU));
+         start.WriteU8(b0);
+         start.WriteHtonU16(static_cast<uint16_t>(m_blockId & 0xFFFFU));
+         start.WriteU8(static_cast<uint8_t>(m_pktIdxInBlock & 0xFFU));
+@@ -205,8 +218,9 @@ AlFecPayloadHeader::Serialize(Buffer::Iterator start) const
+ 
+     if (hdrBytes == 16U)
+     {
+-        const uint8_t b0 =
+-            static_cast<uint8_t>((m_isRepair ? 0x80U : 0x00U) | 0x40U | ((m_flowId >> 8U) & 0x1FU));
++        const uint8_t b0 = static_cast<uint8_t>((m_isRepair ? 0x80U : 0x00U) | 0x40U |
++                                                ((m_codecId & 0x03U) << 3U) |
++                                                ((m_flowId >> 8U) & 0x07U));
+         start.WriteU8(b0);
+         start.WriteU8(static_cast<uint8_t>(m_flowId & 0xFFU));
+         start.WriteHtonU32(m_blockId);
+@@ -218,8 +232,9 @@ AlFecPayloadHeader::Serialize(Buffer::Iterator start) const
+         return;
+     }
+ 
+-    const uint8_t b0 =
+-        static_cast<uint8_t>((m_isRepair ? 0x80U : 0x00U) | 0x40U | 0x20U | ((m_flowId >> 8U) & 0x1FU));
++    const uint8_t b0 = static_cast<uint8_t>((m_isRepair ? 0x80U : 0x00U) | 0x40U | 0x20U |
++                                            ((m_codecId & 0x03U) << 3U) |
++                                            ((m_flowId >> 8U) & 0x07U));
+     start.WriteU8(b0);
+     start.WriteU8(static_cast<uint8_t>(m_flowId & 0xFFU));
+     start.WriteHtonU16(static_cast<uint16_t>(hdrBytes));
+@@ -245,9 +260,15 @@ AlFecPayloadHeader::Deserialize(Buffer::Iterator start)
+     if ((b0 & 0x40U) == 0U)
+     {
+         m_hdrBits       = 32U;
+-        m_flowId        = static_cast<uint16_t>(b0 & 0x3FU);
++        m_codecId       = (b0 >> 4U) & 0x03U;
++        m_flowId        = static_cast<uint16_t>(b0 & 0x0FU);
+         m_blockId       = start.ReadNtohU16();
+         m_pktIdxInBlock = start.ReadU8();
++        m_esi           = 0;
++        m_gSymbols      = 0;
++        m_kPkt          = 0;
++        m_validAduBytes = 0;
++        m_blockCrc32    = 0;
+         return 4U;
+     }
+ 
+@@ -258,7 +279,8 @@ AlFecPayloadHeader::Deserialize(Buffer::Iterator start)
+             return 0;
+         }
+         m_hdrBits       = 128U;
+-        m_flowId        = static_cast<uint16_t>((static_cast<uint16_t>(b0 & 0x1FU) << 8U) | start.ReadU8());
++        m_codecId       = (b0 >> 3U) & 0x03U;
++        m_flowId        = static_cast<uint16_t>((static_cast<uint16_t>(b0 & 0x07U) << 8U) | start.ReadU8());
+         m_blockId       = start.ReadNtohU32();
+         m_esi           = start.ReadNtohU16();
+         m_gSymbols      = start.ReadU8();
+@@ -290,7 +312,8 @@ AlFecPayloadHeader::Deserialize(Buffer::Iterator start)
+     {
+         return 0;
+     }
+-    m_flowId                = static_cast<uint16_t>((static_cast<uint16_t>(b0 & 0x1FU) << 8U) | start.ReadU8());
++    m_codecId               = (b0 >> 3U) & 0x03U;
++    m_flowId                = static_cast<uint16_t>((static_cast<uint16_t>(b0 & 0x07U) << 8U) | start.ReadU8());
+     const uint16_t hdrBytes = start.ReadNtohU16();
+     if (hdrBytes < 8U || start.GetRemainingSize() < static_cast<uint32_t>(hdrBytes - 4U))
+     {
+@@ -299,6 +322,11 @@ AlFecPayloadHeader::Deserialize(Buffer::Iterator start)
+     m_hdrBits       = static_cast<uint32_t>(hdrBytes) * 8U;
+     m_blockId       = start.ReadNtohU16();
+     m_pktIdxInBlock = start.ReadNtohU16();
++    m_esi           = 0;
++    m_gSymbols      = 0;
++    m_kPkt          = 0;
++    m_validAduBytes = 0;
++    m_blockCrc32    = 0;
+     for (uint16_t i = 8U; i < hdrBytes; ++i)
+     {
+         (void)start.ReadU8();
+@@ -310,6 +338,7 @@ void
+ AlFecPayloadHeader::Print(std::ostream& os) const
+ {
+     os << "AlFec(bits=" << GetHeaderSizeBits() << " repair=" << (m_isRepair ? 1 : 0)
++       << " codec=" << static_cast<uint32_t>(m_codecId)
+        << " flow=" << m_flowId << " blk=" << m_blockId << " pkt=" << m_pktIdxInBlock
+        << " esi=" << m_esi << ")";
+ }
+diff --git a/contrib/sdn-multicast-fec/model/wire-headers.h b/contrib/sdn-multicast-fec/model/wire-headers.h
+index a4570ce..ce6b5ed 100644
+--- a/contrib/sdn-multicast-fec/model/wire-headers.h
++++ b/contrib/sdn-multicast-fec/model/wire-headers.h
+@@ -18,12 +18,12 @@ namespace sdnfec {
+  * \brief AL-FEC Payload ID Header (RFC 6681 / RFC 6330 aligned).
+  *
+  * Self-describing wire format detected automatically on Deserialize via Byte 0:
+- *  - Compact 4-byte mode (32 bits, default when m_hdrBits <= 32 && m_flowId <= 63):
+- *      Byte 0     : [Bit 7: isRepair] [Bit 6: 0] [Bits 5..0: flowId (0..63)]
++ *  - Compact 4-byte mode (32 bits, default when m_hdrBits <= 32 && m_flowId <= 15):
++ *      Byte 0     : [Bit 7: isRepair] [Bit 6: 0] [Bits 5..4: codecId (0..3)] [Bits 3..0: flowId (0..15)]
+  *      Bytes 1..2 : uint16_t(blockId & 0xFFFF)
+  *      Byte 3     : uint8_t(pktIdxInBlock & 0xFF)
+  *  - Extended 16-byte mode (128 bits):
+- *      Byte 0     : [Bit 7: isRepair] [Bit 6: 1] [Bit 5: 0] [Bits 4..0: flowId[12..8]]
++ *      Byte 0     : [Bit 7: isRepair] [Bit 6: 1] [Bit 5: 0] [Bits 4..3: codecId (0..3)] [Bits 2..0: flowId[10..8]]
+  *      Byte 1     : uint8_t(flowId & 0xFF)
+  *      Bytes 2..5 : uint32_t(blockId)
+  *      Bytes 6..7 : uint16_t(esi)
+@@ -32,7 +32,7 @@ namespace sdnfec {
+  *      Bytes 10..11: uint16_t(validAduBytes)
+  *      Bytes 12..15: uint32_t(blockCrc32)
+  *  - Variable >= 8-byte mode (hdrBytes >= 8 && hdrBytes != 16):
+- *      Byte 0     : [Bit 7: isRepair] [Bit 6: 1] [Bit 5: 1] [Bits 4..0: flowId[12..8]]
++ *      Byte 0     : [Bit 7: isRepair] [Bit 6: 1] [Bit 5: 1] [Bits 4..3: codecId (0..3)] [Bits 2..0: flowId[10..8]]
+  *      Byte 1     : uint8_t(flowId & 0xFF)
+  *      Bytes 2..3 : uint16_t(hdrBytes)
+  *      Bytes 4..5 : uint16_t(blockId & 0xFFFF)
+@@ -84,11 +84,15 @@ class AlFecPayloadHeader : public Header {
+     void SetBlockCrc32(uint32_t blockCrc32);
+     uint32_t GetBlockCrc32() const;
+ 
++    void SetCodecId(uint8_t codecId);
++    uint8_t GetCodecId() const;
++
+   private:
+     uint32_t GetEffectiveHeaderBytes() const;
+ 
+     uint32_t m_hdrBits       = 32;
+     bool     m_isRepair      = false;
++    uint8_t  m_codecId       = 0;
+     uint16_t m_flowId        = 0;
+     uint32_t m_blockId       = 0;
+     uint16_t m_pktIdxInBlock = 0;
+diff --git a/contrib/sdn-multicast-fec/test/sdn-multicast-fec-test-suite.cc b/contrib/sdn-multicast-fec/test/sdn-multicast-fec-test-suite.cc
+index 24c32e3..69ee837 100644
+--- a/contrib/sdn-multicast-fec/test/sdn-multicast-fec-test-suite.cc
++++ b/contrib/sdn-multicast-fec/test/sdn-multicast-fec-test-suite.cc
+@@ -27,11 +27,13 @@
+ #include <algorithm>
+ #include <cmath>
+ #include <cstdint>
++#include <functional>
+ #include <iomanip>
+ #include <iostream>
+ #include <map>
+ #include <set>
+ #include <sstream>
++#include <tuple>
+ #include <vector>
+ 
+ using namespace ns3;
+@@ -2586,6 +2588,659 @@ class TestV7Version2ArchitectureAnd3dEnterprise : public TestCase
+     }
+ };
+ 
++// ============================================================================
++// TEST V8: Version 3 Option B, VBR-3 / Live Shift, N2+ Smart-Tx & 802.11ax
++// ============================================================================
++class TestV8Version3OptionBCoalescingN2PlusAnd11ax : public TestCase
++{
++  public:
++    TestV8Version3OptionBCoalescingN2PlusAnd11ax()
++        : TestCase("TestV8: Version 3 Option B codecId, RS256 sub-block risk, N2+ Smart-Tx, and 802.11ax 4x4")
++    {
++    }
++
++  private:
++    struct OptionBShiftRunResult
++    {
++        uint32_t switchCount = 0;
++        uint64_t rs256Blocks = 0;
++        uint64_t rqBlocks = 0;
++        uint64_t totalFlowMods = 0;
++        uint32_t installedMcRules = 0;
++        double p50AduDelayMs = 0.0;
++    };
++
++    OptionBShiftRunResult RunOptionBShiftScenario(AdminCodecPolicy adminPolicy)
++    {
++        RngSeedManager::SetSeed(8002);
++        RngSeedManager::SetRun(1);
++        Config::SetDefault("ns3::CsmaChannel::FullDuplex", BooleanValue(true));
++
++        FlowConfig fl = MakeArchetypeFlowConfig(4, 1);
++        fl.blockWindowSec = 0.200;
++        fl.kPkt = 25;
++        fl.gSrc = 1;
++        fl.gFec = 1;
++        fl.rMax = 24;
++        fl.alpha0Beta = 0.001;
++        fl.beta0Beta = 100.0;
++        fl.enableOptionBCodecId = true;
++        fl.adminCodecPolicy = adminPolicy;
++
++        TopologyBuildConfig topoCfg;
++        topoCfg.preset = TopologyPreset::T1_TWO_AP_COCHANNEL_BENCHMARK;
++        topoCfg.numSenders = 1;
++        topoCfg.numUesTotal = 1;
++        topoCfg.unicastSpec.enabled = false;
++
++        ControllerParams cp;
++        cp.policyMode = ControlPolicyMode::POLICY_A_QUANTILE_CONFORMAL;
++        cp.epochSec = 1.0;
++        cp.lookbackWinSec = 10.0;
++        cp.staleTimeoutSec = 15.0;
++        cp.kMinFloor = 8;
++        cp.kappaConf = 0.0;
++
++        Ptr<SdnOf13SwitchManager> swMgr = CreateObject<SdnOf13SwitchManager>();
++        Ptr<SdnFecController> ctrl = CreateObject<SdnFecController>();
++        ctrl->Configure(cp, {fl}, swMgr);
++
++        BuiltTopology topo = TopologyBuilder::Build(topoCfg, ctrl);
++        swMgr->Initialize(topo);
++        std::map<uint16_t, std::pair<uint64_t, uint32_t>> apAttach = {
++            {1, {topo.swIdxToDpId[topo.apAttachment[1].first], topo.apAttachment[1].second}}};
++        ctrl->RegisterEndpoints(topo.swIdxToDpId[topo.ingressAttachment.first],
++                                topo.ingressAttachment.second,
++                                apAttach,
++                                {{1, 56}},
++                                {{1, topo.senderIps[0]}});
++
++        UeMobilityBuilder::InstallUeMobility(topo.ueNodes,
++                                             ExtractApPositions(topo),
++                                             UeMobilityProfile::M1_STATIC_RADIAL_AND_OUTLIERS,
++                                             0.0,
++                                             5.0,
++                                             7.0);
++
++        Ptr<TelemetryServerApp> srv = CreateObject<TelemetryServerApp>();
++        srv->Configure(DEFAULT_TELEMETRY_PORT, 10.0, 15.0, 1.0, ctrl);
++        topo.telemetryServerNode->AddApplication(srv);
++        srv->SetStartTime(Seconds(0.05));
++        srv->SetStopTime(Seconds(7.0));
++
++        Ptr<UbiquitousUdpFecSenderApp> txApp = CreateObject<UbiquitousUdpFecSenderApp>();
++        txApp->Configure(fl, topo.senderDevices.Get(0), topo.senderIps[0]);
++        txApp->SetCodec(Create<OptionBDualBlockCodec>());
++        txApp->ScheduleLiveTrafficShift(Seconds(2.0), 190, 24);
++        txApp->ScheduleLiveTrafficShift(Seconds(4.0), 25, 24);
++        topo.senderNodes.Get(0)->AddApplication(txApp);
++        txApp->SetStartTime(Seconds(0.50));
++        txApp->SetStopTime(Seconds(6.80));
++
++        Ptr<GroundTruthMetricsCollector> metrics = CreateObject<GroundTruthMetricsCollector>();
++        metrics->Configure(0.60,
++                           1.0,
++                           std::vector<bool>(1, false),
++                           fl.gammaQuantile,
++                           nullptr,
++                           swMgr,
++                           ctrl,
++                           topo.installedAps);
++        metrics->SetTelemetryServerRef(srv);
++
++        FeedbackSchemaConfig fb;
++        fb.periodSec = 1.0;
++        fb.sampleProb = 0.0;
++        Ptr<UeMulticastFecClientApp> ueApp = CreateObject<UeMulticastFecClientApp>();
++        ueApp->Configure(0,
++                         DynamicCast<WifiNetDevice>(topo.ueWifiDevices.Get(0)),
++                         {fl},
++                         fb,
++                         topo.telemetryServerIp,
++                         BuildBssidMap(topo),
++                         1,
++                         false,
++                         FecCodecMode::RFC6330_SYMBOL_ACCURATE_KERNEL);
++        ueApp->SetBlockOutcomeCallback(
++            MakeCallback(&GroundTruthMetricsCollector::RecordBlockOutcome, metrics));
++        ueApp->SetAduLatencyCallback(
++            MakeCallback(&GroundTruthMetricsCollector::RecordMulticastAduLatencyNs, metrics));
++        topo.ueNodes.Get(0)->AddApplication(ueApp);
++        ueApp->SetStartTime(Seconds(0.25));
++        ueApp->SetStopTime(Seconds(6.95));
++
++        Simulator::Stop(Seconds(7.0));
++        Simulator::Run();
++
++        metrics->RecordSenderCodecStats(txApp->GetCodecSwitchCount(),
++                                        txApp->GetRs256BlocksEmitted(),
++                                        txApp->GetRqBlocksEmitted());
++        const SimulationSummaryMetrics summary = metrics->FinalizeAndExportCsv("", "test8b");
++
++        OptionBShiftRunResult res;
++        res.switchCount = summary.codecSwitchCount;
++        res.rs256Blocks = summary.rs256BlocksEmitted;
++        res.rqBlocks = summary.rqBlocksEmitted;
++        res.totalFlowMods = ctrl->GetTotalFlowModsCount();
++        res.installedMcRules = ctrl->GetInstalledMulticastRuleCount(topo.swIdxToDpId[1]);
++        res.p50AduDelayMs = summary.multicastP50AduDelayMs;
++
++        Simulator::Destroy();
++        return res;
++    }
++
++    void RunSubtest8A_OptionBHeaderAndRs256SubBlockRisk()
++    {
++        for (uint32_t bits : {32U, 64U, 128U})
++        {
++            for (uint8_t cid = 0; cid <= 3; ++cid)
++            {
++                for (bool isRep : {false, true})
++                {
++                    AlFecPayloadHeader txHdr;
++                    txHdr.SetHeaderSizeBits(bits);
++                    txHdr.SetIsRepair(isRep);
++                    txHdr.SetCodecId(cid);
++                    txHdr.SetFlowId(5);
++                    txHdr.SetBlockId(42);
++                    txHdr.SetPktIdxInBlock(7);
++                    txHdr.SetKPkt(35);
++                    txHdr.SetGSymbols(7);
++                    txHdr.SetEsi(isRep ? (35U * 7U + 7U * 7U) : (7U * 7U));
++                    txHdr.SetValidAduBytes(1316);
++                    txHdr.SetBlockCrc32(0x12345678U);
++
++                    Ptr<Packet> p = Create<Packet>(64);
++                    p->AddHeader(txHdr);
++
++                    AlFecPayloadHeader rxHdr;
++                    rxHdr.SetHeaderSizeBits(bits);
++                    p->RemoveHeader(rxHdr);
++
++                    NS_TEST_ASSERT_MSG_EQ(rxHdr.GetCodecId(),
++                                          cid,
++                                          "2-bit codecId round-trip mismatch");
++                    NS_TEST_ASSERT_MSG_EQ(rxHdr.GetIsRepair(), isRep, "isRepair mismatch");
++                    NS_TEST_ASSERT_MSG_EQ(rxHdr.GetFlowId(), 5U, "flowId mismatch");
++                    NS_TEST_ASSERT_MSG_EQ(rxHdr.GetBlockId(), 42U, "blockId mismatch");
++                    NS_TEST_ASSERT_MSG_EQ(rxHdr.GetPktIdxInBlock(), 7U, "pktIdx mismatch");
++                }
++            }
++        }
++
++        RngSeedManager::SetSeed(8001);
++        RngSeedManager::SetRun(1);
++        Ptr<UniformRandomVariable> rng = CreateObject<UniformRandomVariable>();
++
++        uint32_t okWithin255 = 0;
++        for (uint32_t t = 0; t < 200; ++t)
++        {
++            if (Gf256CauchyBlockCodec::EvaluateRs256SubBlockRecovery(180U, 180U, 240U, 255U, rng))
++            {
++                ++okWithin255;
++            }
++        }
++        NS_TEST_ASSERT_MSG_EQ(okWithin255,
++                              200U,
++                              "RS(255) recovery must be 100% when maxTotal <= 255");
++
++        uint32_t failOver255 = 0;
++        for (uint32_t t = 0; t < 200; ++t)
++        {
++            if (!Gf256CauchyBlockCodec::EvaluateRs256SubBlockRecovery(300U, 300U, 400U, 255U, rng))
++            {
++                ++failOver255;
++            }
++        }
++        std::cout << "[TestV8-8A] okWithin255=" << okWithin255 << "/200"
++                  << " failOver255=" << failOver255 << "/200\n";
++        NS_TEST_ASSERT_MSG_GT(failOver255,
++                              0U,
++                              "RS(255) with maxTotal > 255 must exhibit sub-block splitting loss risk");
++    }
++
++    void RunSubtest8B_EndToEndOptionBLiveShiftZeroChurn()
++    {
++        const OptionBShiftRunResult autoRes =
++            RunOptionBShiftScenario(AdminCodecPolicy::AUTO_EWMA_SWITCH);
++        const OptionBShiftRunResult rsRes =
++            RunOptionBShiftScenario(AdminCodecPolicy::HARD_RS_256);
++        const OptionBShiftRunResult rqRes =
++            RunOptionBShiftScenario(AdminCodecPolicy::HARD_RQ);
++
++        std::cout << "[TestV8-8B] AUTO(sw=" << autoRes.switchCount
++                  << ", rs=" << autoRes.rs256Blocks << ", rq=" << autoRes.rqBlocks
++                  << ", flowMods=" << autoRes.totalFlowMods
++                  << ", mcRules=" << autoRes.installedMcRules
++                  << ", p50DelayMs=" << autoRes.p50AduDelayMs << ")"
++                  << " HARD_RS(sw=" << rsRes.switchCount << ", flowMods=" << rsRes.totalFlowMods << ")"
++                  << " HARD_RQ(sw=" << rqRes.switchCount << ", flowMods=" << rqRes.totalFlowMods << ")\n";
++
++        NS_TEST_ASSERT_MSG_GT_OR_EQ(autoRes.switchCount,
++                                    2U,
++                                    "AUTO_EWMA_SWITCH must switch RS256->RQ->RS256 across live shift");
++        NS_TEST_ASSERT_MSG_GT(autoRes.rs256Blocks, 0ULL, "AUTO must emit RS256 blocks");
++        NS_TEST_ASSERT_MSG_GT(autoRes.rqBlocks, 0ULL, "AUTO must emit RQ blocks");
++        NS_TEST_ASSERT_MSG_EQ(rsRes.switchCount, 0U, "HARD_RS_256 must have 0 codec switches");
++        NS_TEST_ASSERT_MSG_EQ(rsRes.rqBlocks, 0ULL, "HARD_RS_256 must emit 0 RQ blocks");
++        NS_TEST_ASSERT_MSG_EQ(rqRes.switchCount, 0U, "HARD_RQ must have 0 codec switches");
++        NS_TEST_ASSERT_MSG_EQ(rqRes.rs256Blocks, 0ULL, "HARD_RQ must emit 0 RS256 blocks");
++        NS_TEST_ASSERT_MSG_EQ(autoRes.totalFlowMods,
++                              rsRes.totalFlowMods,
++                              "Option B switching must cause zero extra OpenFlow FlowMod churn vs HARD_RS_256");
++        NS_TEST_ASSERT_MSG_EQ(autoRes.totalFlowMods,
++                              rqRes.totalFlowMods,
++                              "Option B switching must cause zero extra OpenFlow FlowMod churn vs HARD_RQ");
++        NS_TEST_ASSERT_MSG_EQ(autoRes.installedMcRules,
++                              rsRes.installedMcRules,
++                              "AUTO must keep identical steady-state multicast FlowMod rules");
++        NS_TEST_ASSERT_MSG_GT(autoRes.p50AduDelayMs, 0.0, "Expected positive p50 ADU latency");
++        NS_TEST_ASSERT_MSG_LT(autoRes.p50AduDelayMs,
++                              20.0,
++                              "Clean systematic ADU p50 latency must be << T_w=200ms (< 20 ms)");
++    }
++
++    void RunSubtest8C_N2PlusSmartTxVsCgQcTwoAp()
++    {
++        // Part 1: Direct NonSdnSenderFecAdapter N2+ tracking + step-down check
++        {
++            FlowConfig fl = MakeArchetypeFlowConfig(4, 1);
++            fl.kPkt = 20;
++            fl.rMax = 24;
++            fl.rStatic = 4;
++
++            Ptr<UbiquitousUdpFecSenderApp> dummySender = CreateObject<UbiquitousUdpFecSenderApp>();
++            dummySender->Configure(fl, nullptr, Ipv4Address("10.1.0.1"));
++
++            Ptr<NonSdnSenderFecAdapter> adapter = CreateObject<NonSdnSenderFecAdapter>();
++            adapter->Configure({fl}, {{1, dummySender}}, 0.5, 8.0);
++            adapter->ConfigureV3SmartTx(true, 1.0, 1.0, 2.0, true, true, 1.0, 1.0, 0.015);
++
++            AggregatedUeRecord noisyRec;
++            noisyRec.ueId = 0;
++            noisyRec.apId = 1;
++            noisyRec.flowId = 1;
++            noisyRec.preFecLossHat = 0.28;
++            noisyRec.postFecFailHat = 0.20;
++            noisyRec.obsErasedPkts = 28;
++            noisyRec.obsTotalPkts = 100;
++            noisyRec.blockErasureVarHat = 6.0;
++            noisyRec.observedBlocks = 5;
++
++            adapter->IngestGlobalTelemetry({noisyRec});
++            adapter->IngestGlobalTelemetry({noisyRec});
++            const uint16_t rNoisy = adapter->GetCurrentEmittedRepairCount(1);
++
++            AggregatedUeRecord cleanRec = noisyRec;
++            cleanRec.preFecLossHat = 0.005;
++            cleanRec.postFecFailHat = 0.0;
++            cleanRec.obsErasedPkts = 0;
++            cleanRec.blockErasureVarHat = 0.0;
++            for (int e = 0; e < 6; ++e)
++            {
++                adapter->IngestGlobalTelemetry({cleanRec});
++            }
++            const uint16_t rSteppedDown = adapter->GetCurrentEmittedRepairCount(1);
++
++            std::cout << "[TestV8-8C-Unit] rNoisy=" << rNoisy
++                      << " rSteppedDown=" << rSteppedDown << "\n";
++            NS_TEST_ASSERT_MSG_GT(rNoisy, 12U, "N2+ Smart-Tx must track noisy tier");
++            NS_TEST_ASSERT_MSG_LT(rSteppedDown, rNoisy, "N2+ Smart-Tx must step down after clean hold/decay");
++        }
++
++        // Part 2: 2-AP comparison (AP1 clean on Ch.56, AP2 noisy on Ch.100): N2+ (T3) vs CG-QC (T2)
++        auto buildTwoApSpec = []() {
++            std::vector<ApCellSpec> aps;
++            ApCellSpec ap1;
++            ap1.apId = 1;
++            ap1.attachSwitch = 4;
++            ap1.wifiChannelNum = 56;
++            ap1.position = Vector(0.0, 0.0, 3.0);
++            aps.push_back(ap1);
++
++            ApCellSpec ap2;
++            ap2.apId = 2;
++            ap2.attachSwitch = 5;
++            ap2.wifiChannelNum = 100;
++            ap2.position = Vector(80.0, 0.0, 3.0);
++            aps.push_back(ap2);
++            return aps;
++        };
++
++        auto runComparison = [&](bool useCgQc) {
++            RngSeedManager::SetSeed(8003);
++            RngSeedManager::SetRun(1);
++            Config::SetDefault("ns3::CsmaChannel::FullDuplex", BooleanValue(true));
++
++            FlowConfig fl = MakeArchetypeFlowConfig(4, 1);
++            fl.blockWindowSec = 0.150;
++            fl.kPkt = 20;
++            fl.rMax = 24;
++            fl.rStatic = 6;
++
++            TopologyBuildConfig topoCfg;
++            topoCfg.preset = useCgQc ? TopologyPreset::T2_SEVEN_SWITCH_MULTI_AP_MESH
++                                     : TopologyPreset::T3_LEGACY_L2_STP_BASELINE;
++            topoCfg.enableNonSdnIgmpSnooping = !useCgQc;
++            topoCfg.numSenders = 1;
++            topoCfg.numUesTotal = 4;
++            topoCfg.uesPerAp = {2, 2};
++            topoCfg.unicastSpec.enabled = false;
++            topoCfg.customAps = buildTwoApSpec();
++            TopologyBuilder::PopulatePresetDefaults(topoCfg);
++
++            Ptr<SdnOf13SwitchManager> swMgr = nullptr;
++            Ptr<SdnFecController> ctrl = nullptr;
++            if (useCgQc)
++            {
++                ControllerParams cp;
++                cp.policyMode = ControlPolicyMode::POLICY_CG_QC_CONGESTION_GUARDED;
++                cp.epochSec = 0.8;
++                cp.lookbackWinSec = 2.0;
++                cp.staleTimeoutSec = 5.0;
++                cp.useV2GuardedConformal = true;
++                cp.useSelfScaling = true;
++                cp.holdSec = 1.5;
++                cp.decayT90Sec = 4.0;
++                cp.kappaConf = 0.25;
++                swMgr = CreateObject<SdnOf13SwitchManager>();
++                ctrl = CreateObject<SdnFecController>();
++                ctrl->Configure(cp, {fl}, swMgr);
++            }
++
++            BuiltTopology topo = TopologyBuilder::Build(topoCfg, ctrl);
++            if (useCgQc)
++            {
++                swMgr->Initialize(topo);
++                std::map<uint16_t, std::pair<uint64_t, uint32_t>> apAttach;
++                std::map<uint16_t, uint16_t> apChans;
++                for (const auto& ap : topo.installedAps)
++                {
++                    apAttach[ap.apId] = {topo.swIdxToDpId[topo.apAttachment[ap.apId].first],
++                                         topo.apAttachment[ap.apId].second};
++                    apChans[ap.apId] = ap.channelNum;
++                }
++                ctrl->RegisterEndpoints(topo.swIdxToDpId[topo.ingressAttachment.first],
++                                        topo.ingressAttachment.second,
++                                        apAttach,
++                                        apChans,
++                                        {{1, topo.senderIps[0]}});
++            }
++
++            UeMobilityBuilder::InstallUeMobility(topo.ueNodes,
++                                                 ExtractApPositions(topo),
++                                                 UeMobilityProfile::M1_STATIC_RADIAL_AND_OUTLIERS,
++                                                 0.0,
++                                                 6.0,
++                                                 6.0);
++
++            // RF interference ONLY on AP2 (Ch. 100)
++            Ptr<SpectrumRfInterferer> interfererCh100 = CreateObject<SpectrumRfInterferer>();
++            RfNoiseConfig rf100;
++            rf100.schedule = RfWaveformSchedule::W2_PERIODIC_SQUARE_AWG;
++            rf100.channelNum = 100;
++            rf100.bandwidthMhz = 20;
++            rf100.txPowerDbm = 20.0;
++            rf100.dutyCycle = 0.35;
++            rf100.cycleTimeSec = 0.005;
++            rf100.ccaSensedByAp = false;
++            rf100.position = Vector(81.5, 1.5, 2.0);
++            NodeContainer shieldNodes;
++            shieldNodes.Add(topo.multicastApNodes);
++            interfererCh100->Install(topo.spectrumChannel,
++                                     rf100,
++                                     topo.customLossOverride,
++                                     shieldNodes,
++                                     Seconds(0.5),
++                                     Seconds(6.2));
++
++            Ptr<TelemetryServerApp> srv = CreateObject<TelemetryServerApp>();
++            srv->Configure(DEFAULT_TELEMETRY_PORT, 2.0, 5.0, 0.8, ctrl);
++            topo.telemetryServerNode->AddApplication(srv);
++            srv->SetStartTime(Seconds(0.05));
++            srv->SetStopTime(Seconds(6.2));
++
++            Ptr<UbiquitousUdpFecSenderApp> txApp = CreateObject<UbiquitousUdpFecSenderApp>();
++            txApp->Configure(fl, topo.senderDevices.Get(0), topo.senderIps[0]);
++            topo.senderNodes.Get(0)->AddApplication(txApp);
++            txApp->SetStartTime(Seconds(0.60));
++            txApp->SetStopTime(Seconds(6.1));
++
++            Ptr<NonSdnSenderFecAdapter> n2pAdapter = nullptr;
++            if (!useCgQc)
++            {
++                n2pAdapter = CreateObject<NonSdnSenderFecAdapter>();
++                n2pAdapter->Configure({fl}, {{1, txApp}}, 0.5, 8.0);
++                n2pAdapter->ConfigureV3SmartTx(true, 0.8, 1.5, 4.0, true, true, 1.0, 1.0, 0.015);
++                srv->SetNonSdnSenderAdapter(n2pAdapter);
++            }
++
++            Ptr<GroundTruthMetricsCollector> metrics = CreateObject<GroundTruthMetricsCollector>();
++            metrics->Configure(1.5,
++                               0.5,
++                               std::vector<bool>(4, false),
++                               fl.gammaQuantile,
++                               nullptr,
++                               swMgr,
++                               ctrl,
++                               topo.installedAps);
++            metrics->SetTelemetryServerRef(srv);
++            if (!useCgQc)
++            {
++                metrics->SetNonSdnSwitches(topo.nonSdnSwitches);
++                metrics->SetWiredEdges(topo.wiredEdges);
++            }
++
++            FeedbackSchemaConfig fb;
++            fb.periodSec = 0.8;
++            fb.sampleProb = 1.0;
++            fb.flowMask = FlowTelemetryFlags::PRE_FEC | FlowTelemetryFlags::POST_FEC |
++                          FlowTelemetryFlags::WIN_RANGE | FlowTelemetryFlags::BURST_STAT;
++            const auto bssidMap = BuildBssidMap(topo);
++            for (uint32_t u = 0; u < 4; ++u)
++            {
++                const uint16_t initAp = (u < 2) ? 1U : 2U;
++                Ptr<UeMulticastFecClientApp> ueApp = CreateObject<UeMulticastFecClientApp>();
++                ueApp->Configure(u,
++                                 DynamicCast<WifiNetDevice>(topo.ueWifiDevices.Get(u)),
++                                 {fl},
++                                 fb,
++                                 topo.telemetryServerIp,
++                                 bssidMap,
++                                 initAp,
++                                 false,
++                                 FecCodecMode::RFC6330_SYMBOL_ACCURATE_KERNEL);
++                ueApp->SetBlockOutcomeCallback(
++                    MakeCallback(&GroundTruthMetricsCollector::RecordBlockOutcome, metrics));
++                topo.ueNodes.Get(u)->AddApplication(ueApp);
++                ueApp->SetStartTime(Seconds(0.25 + 0.01 * u));
++                ueApp->SetStopTime(Seconds(6.1));
++            }
++
++            double sumN2pLayers = 0.0;
++            uint32_t n2pSamples = 0;
++            std::function<void()> sampleN2p;
++            if (!useCgQc)
++            {
++                sampleN2p = [&]() {
++                    if (Simulator::Now().GetSeconds() >= 1.5)
++                    {
++                        sumN2pLayers += static_cast<double>(n2pAdapter->GetCurrentEmittedRepairCount(1));
++                        ++n2pSamples;
++                    }
++                    if (Simulator::Now().GetSeconds() + 0.5 <= 6.0)
++                    {
++                        Simulator::Schedule(Seconds(0.5), sampleN2p);
++                    }
++                };
++                Simulator::Schedule(Seconds(1.5), sampleN2p);
++            }
++
++            Simulator::Stop(Seconds(6.0));
++            Simulator::Run();
++
++            const SimulationSummaryMetrics summary = metrics->FinalizeAndExportCsv("", "test8c");
++            const double meanLayers = useCgQc
++                                          ? summary.meanSelectedFecLayers
++                                          : (n2pSamples > 0 ? (sumN2pLayers / n2pSamples) : 0.0);
++            const uint16_t kAp1End = useCgQc ? ctrl->GetSelectedLayer(1, 1)
++                                             : n2pAdapter->GetCurrentEmittedRepairCount(1);
++            const uint16_t kAp2End = useCgQc ? ctrl->GetSelectedLayer(1, 2)
++                                             : n2pAdapter->GetCurrentEmittedRepairCount(1);
++            Simulator::Destroy();
++            return std::tuple<double, double, uint16_t, uint16_t>{
++                meanLayers, summary.rhoTxMulticastAndAdmin, kAp1End, kAp2End};
++        };
++
++        const auto [n2pLayers, n2pRhoTx, n2pAp1, n2pAp2] = runComparison(false);
++        const auto [cgqcLayers, cgqcRhoTx, cgqcAp1, cgqcAp2] = runComparison(true);
++
++        std::cout << "[TestV8-8C-2AP] N2+(meanLayers=" << n2pLayers << ", rhoTx=" << n2pRhoTx
++                  << ", ap1=" << n2pAp1 << ", ap2=" << n2pAp2 << ")"
++                  << " CG-QC(meanLayers=" << cgqcLayers << ", rhoTx=" << cgqcRhoTx
++                  << ", ap1=" << cgqcAp1 << ", ap2=" << cgqcAp2 << ")\n";
++
++        NS_TEST_ASSERT_MSG_LT(cgqcAp1, cgqcAp2, "CG-QC must allocate strictly fewer layers on clean AP1 than noisy AP2");
++        NS_TEST_ASSERT_MSG_LT(cgqcLayers,
++                              n2pLayers,
++                              "Proposed CG-QC must select strictly lower mean layers than N2+");
++        NS_TEST_ASSERT_MSG_LT(cgqcRhoTx,
++                              n2pRhoTx,
++                              "Proposed CG-QC must achieve strictly lower wireless airtime than N2+");
++    }
++
++    void RunSubtest8D_80211ax4x4Vs80211n1x1CoHostedGoodput()
++    {
++        auto runStd = [](WifiStandardMode stdMode) -> double {
++            RngSeedManager::SetSeed(8004);
++            RngSeedManager::SetRun(1);
++            Config::SetDefault("ns3::CsmaChannel::FullDuplex", BooleanValue(true));
++
++            FlowConfig fl = MakeArchetypeFlowConfig(4, 1);
++            fl.blockWindowSec = 0.200;
++            fl.kPkt = 20;
++            fl.rMax = 8;
++
++            TopologyBuildConfig topoCfg;
++            topoCfg.preset = TopologyPreset::T1_TWO_AP_COCHANNEL_BENCHMARK;
++            topoCfg.numSenders = 1;
++            topoCfg.numUesTotal = 1;
++            topoCfg.unicastSpec.enabled = false;
++            topoCfg.wifiStandard = stdMode;
++            TopologyBuilder::PopulatePresetDefaults(topoCfg);
++            topoCfg.customAps[0].useStandardWmmMac = true;
++            topoCfg.customAps[0].enableCoHostedUnicastAmpdu = true;
++            topoCfg.customAps[0].txPowerDbm = 18.0;
++            topoCfg.customAps[0].wifiStandard = stdMode;
++
++            ControllerParams cp;
++            cp.policyMode = ControlPolicyMode::POLICY_A_QUANTILE_CONFORMAL;
++            cp.epochSec = 0.0;
++
++            Ptr<SdnOf13SwitchManager> swMgr = CreateObject<SdnOf13SwitchManager>();
++            Ptr<SdnFecController> ctrl = CreateObject<SdnFecController>();
++            ctrl->Configure(cp, {fl}, swMgr);
++
++            BuiltTopology topo = TopologyBuilder::Build(topoCfg, ctrl);
++            swMgr->Initialize(topo);
++            std::map<uint16_t, std::pair<uint64_t, uint32_t>> apAttach = {
++                {1, {topo.swIdxToDpId[topo.apAttachment[1].first], topo.apAttachment[1].second}}};
++            ctrl->RegisterEndpoints(topo.swIdxToDpId[topo.ingressAttachment.first],
++                                    topo.ingressAttachment.second,
++                                    apAttach,
++                                    {{1, 56}},
++                                    {{1, topo.senderIps[0]}});
++            Simulator::Schedule(Seconds(0.20), [ctrl]() {
++                ctrl->SetApSubscriptionAndLayerForTest(1, 1, true, 4, true);
++            });
++
++            UeMobilityBuilder::InstallUeMobility(topo.ueNodes,
++                                                 ExtractApPositions(topo),
++                                                 UeMobilityProfile::M1_STATIC_RADIAL_AND_OUTLIERS,
++                                                 0.0,
++                                                 3.5,
++                                                 4.5);
++
++            InstalledMultiClientUnicast coHosted =
++                NonSdnWifiApHelper::InstallCoHostedMultiClientUnicast(
++                    topo.senderNodes.Get(0),
++                    topo.senderIps[0],
++                    1,
++                    Vector(0.0, 0.0, 3.0),
++                    56,
++                    topo.spectrumChannel,
++                    "SDN-Multicast-SSID",
++                    7100,
++                    7200,
++                    "10.1.240.",
++                    1,
++                    Seconds(1.0),
++                    Seconds(4.5),
++                    true,
++                    0.05,
++                    stdMode);
++
++            Ptr<UbiquitousUdpFecSenderApp> txApp = CreateObject<UbiquitousUdpFecSenderApp>();
++            txApp->Configure(fl, topo.senderDevices.Get(0), topo.senderIps[0]);
++            topo.senderNodes.Get(0)->AddApplication(txApp);
++            txApp->SetStartTime(Seconds(0.60));
++            txApp->SetStopTime(Seconds(4.5));
++
++            FeedbackSchemaConfig fb;
++            fb.periodSec = 10.0;
++            fb.sampleProb = 0.0;
++            Ptr<UeMulticastFecClientApp> ueApp = CreateObject<UeMulticastFecClientApp>();
++            ueApp->Configure(0,
++                             DynamicCast<WifiNetDevice>(topo.ueWifiDevices.Get(0)),
++                             {fl},
++                             fb,
++                             topo.telemetryServerIp,
++                             BuildBssidMap(topo),
++                             1,
++                             false,
++                             FecCodecMode::RFC6330_SYMBOL_ACCURATE_KERNEL);
++            topo.ueNodes.Get(0)->AddApplication(ueApp);
++            ueApp->SetStartTime(Seconds(0.25));
++            ueApp->SetStopTime(Seconds(4.5));
++
++            Ptr<GroundTruthMetricsCollector> metrics = CreateObject<GroundTruthMetricsCollector>();
++            metrics->Configure(1.2,
++                               0.5,
++                               std::vector<bool>(1, false),
++                               fl.gammaQuantile,
++                               nullptr,
++                               swMgr,
++                               ctrl,
++                               topo.installedAps);
++            metrics->AddCoHostedUnicastSinks(coHosted.tcpSinks);
++
++            Simulator::Stop(Seconds(4.5));
++            Simulator::Run();
++            const SimulationSummaryMetrics summary = metrics->FinalizeAndExportCsv("", "test8d");
++            Simulator::Destroy();
++            return summary.unicastGoodputMbps;
++        };
++
++        const double goodput11n1x1 = runStd(WifiStandardMode::WIFI_80211N_1X1);
++        const double goodput11ax4x4 = runStd(WifiStandardMode::WIFI_80211AX_4X4);
++
++        std::cout << "[TestV8-8D] 802.11n_1x1=" << goodput11n1x1
++                  << " Mbps, 802.11ax_4x4=" << goodput11ax4x4 << " Mbps\n";
++        NS_TEST_ASSERT_MSG_GT(goodput11n1x1, 0.0, "802.11n 1x1 co-hosted TCP goodput must be > 0");
++        NS_TEST_ASSERT_MSG_GT(goodput11ax4x4,
++                              goodput11n1x1,
++                              "802.11ax 4x4 co-hosted TCP goodput must strictly exceed 802.11n 1x1");
++    }
++
++    void DoRun() override
++    {
++        RunSubtest8A_OptionBHeaderAndRs256SubBlockRisk();
++        RunSubtest8B_EndToEndOptionBLiveShiftZeroChurn();
++        RunSubtest8C_N2PlusSmartTxVsCgQcTwoAp();
++        RunSubtest8D_80211ax4x4Vs80211n1x1CoHostedGoodput();
++    }
++};
++
+ class SdnMulticastFecTestSuite : public TestSuite
+ {
+   public:
+@@ -2599,6 +3254,7 @@ class SdnMulticastFecTestSuite : public TestSuite
+         AddTestCase(new TestV5ClosedLoopPolicyAAndRoaming, TestCase::QUICK);
+         AddTestCase(new TestV6TrueNonSdnBenchmarks, TestCase::QUICK);
+         AddTestCase(new TestV7Version2ArchitectureAnd3dEnterprise, TestCase::QUICK);
++        AddTestCase(new TestV8Version3OptionBCoalescingN2PlusAnd11ax, TestCase::QUICK);
+     }
+ };
+ 
+-- 
+2.43.0
+
