@@ -7,10 +7,12 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 find_package(Threads REQUIRED)
 
+set(TESTBED_X86_ARCH "native" CACHE STRING "x86_64 -march target (e.g. native or x86-64-v3)")
+
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64")
     set(TESTBED_CXX_FLAGS -O3 -mcpu=cortex-a53 -Wall -Wextra -Wpedantic)
 else()
-    set(TESTBED_CXX_FLAGS -O3 -march=native -Wall -Wextra -Wpedantic)
+    set(TESTBED_CXX_FLAGS -O3 -march=${TESTBED_X86_ARCH} -Wall -Wextra -Wpedantic)
 endif()
 
 add_executable(udp_tx_app
@@ -83,7 +85,7 @@ if(NOT CMAKE_CROSSCOMPILING AND EXISTS "/usr/include/eigen3")
     )
     target_compile_options(libraptorq_oracle PRIVATE
         -O3
-        -march=native
+        -march=${TESTBED_X86_ARCH}
         -Wno-deprecated-declarations
     )
 

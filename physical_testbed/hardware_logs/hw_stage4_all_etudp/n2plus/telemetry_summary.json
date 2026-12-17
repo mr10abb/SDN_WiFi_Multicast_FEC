@@ -1,0 +1,15 @@
+{
+  "snapshots_emitted": 29,
+  "periodic_pushes": 28,
+  "emergency_pushes": 1,
+  "active_records_end": 25,
+  "totals": {
+    "udp_pkts": 463,
+    "udp_bytes": 18520,
+    "hb14_pkts": 0,
+    "diag_pkts": 463,
+    "rtcp_xr_pkts": 0,
+    "unknown_pkts": 0,
+    "handovers": 0
+  }
+}

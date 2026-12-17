@@ -1,0 +1,115 @@
+{
+  "name": "hw_tree_3sw",
+  "subnet_cidr": "10.0.0.0/24",
+  "tx_host_name": "h_tx",
+  "tx_host_ip": "10.0.0.2/24",
+  "tx_attach_switch": "s1",
+  "uc_server_name": "h_uc",
+  "uc_server_ip": "10.0.0.3/24",
+  "uc_attach_switch": "s1",
+  "multicast_group": "239.192.1.1",
+  "udp_port": 5001,
+  "switch_mode": "standalone_l2",
+  "igmp_snooping": false,
+  "stp_mode": "auto",
+  "controller_ip": "127.0.0.1",
+  "controller_port": 6653,
+  "fabric_mode": "sdn_openflow13",
+  "ofp_controller_ip": "127.0.0.1",
+  "ofp_controller_port": 6653,
+  "enable_inband_ctrl_host": true,
+  "ctrl_host_name": "h_ctrl",
+  "ctrl_host_ip": "10.0.0.254/24",
+  "ctrl_attach_switch": "s1",
+  "ap_qdisc": "fifo",
+  "vnf_placement": "colocated_tx",
+  "vnf_host_name": "h_vnf",
+  "vnf_host_ip": "10.0.0.4/24",
+  "vnf_attach_switch": "s1",
+  "vnf_in_port": 6000,
+  "switches": [
+    {
+      "name": "s1",
+      "dpid_hex": "0000000000000001"
+    },
+    {
+      "name": "s2",
+      "dpid_hex": "0000000000000002"
+    },
+    {
+      "name": "s3",
+      "dpid_hex": "0000000000000003"
+    }
+  ],
+  "links": [
+    {
+      "sw_u": "s1",
+      "sw_v": "s2",
+      "bw_mbps": 1000.0,
+      "delay_ms": 0.2
+    },
+    {
+      "sw_u": "s1",
+      "sw_v": "s3",
+      "bw_mbps": 1000.0,
+      "delay_ms": 0.2
+    }
+  ],
+  "ap_zones": [
+    {
+      "ap_id": 1,
+      "name": "ap1",
+      "edge_switch": "s2",
+      "mode": "physical",
+      "physical_nic": "enx000acd333e0d",
+      "air_rate_mbps": 32.0,
+      "air_delay_ms": 0.8,
+      "air_burst_bytes": 32768,
+      "air_latency_ms": 50.0,
+      "default_channel": {
+        "loss_pct": 1.0,
+        "mean_burst_len": 1.5,
+        "extra_delay_ms": 0.0,
+        "jitter_ms": 0.0
+      },
+      "virtual_ues": [],
+      "enable_cohosted_unicast": false,
+      "unicast_client_name": "",
+      "unicast_client_ip_cidr": ""
+    },
+    {
+      "ap_id": 2,
+      "name": "ap2",
+      "edge_switch": "s3",
+      "mode": "virtual",
+      "physical_nic": "",
+      "air_rate_mbps": 32.0,
+      "air_delay_ms": 0.8,
+      "air_burst_bytes": 32768,
+      "air_latency_ms": 50.0,
+      "default_channel": {
+        "loss_pct": 1.0,
+        "mean_burst_len": 1.5,
+        "extra_delay_ms": 0.0,
+        "jitter_ms": 0.0
+      },
+      "virtual_ues": [
+        {
+          "ue_id": 2,
+          "name": "stub_ap2",
+          "ip_cidr": "10.0.0.202/24",
+          "channel": {
+            "loss_pct": 0.0,
+            "mean_burst_len": 1.0,
+            "extra_delay_ms": 0.0,
+            "jitter_ms": 0.0
+          },
+          "subscribed": false
+        }
+      ],
+      "enable_cohosted_unicast": false,
+      "unicast_client_name": "",
+      "unicast_client_ip_cidr": ""
+    }
+  ]
+}

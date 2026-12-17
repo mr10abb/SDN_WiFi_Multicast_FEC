@@ -1,0 +1,31 @@
+{
+  "sdn_mode": 0,
+  "epochs_run": 29,
+  "switches_connected": 3,
+  "discovered_directed_links": 4,
+  "flow_mods_sent": 101,
+  "packet_in_count": 376,
+  "lldp_packet_in_count": 128,
+  "igmp_packet_in_count": 26,
+  "multicast_data_packet_in_count": 0,
+  "barrier_count": 16,
+  "barrier_rtt_us_mean": 631.972,
+  "barrier_rtt_us_max": 1001.34,
+  "active_layers": {
+    "1:1": 4
+  },
+  "last_active_layers": {
+    "1:1": 4
+  },
+  "steady_mean_layers": {
+    "1:1": 5.0
+  },
+  "steady_mean_r_prov": {
+    "1:1": 22.929
+  },
+  "switch_tcam_counts": {
+    "1": 13,
+    "2": 13,
+    "3": 4
+  }
+}

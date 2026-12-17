@@ -1,0 +1,14 @@
+{
+  "mode": "nonsdn_n2plus",
+  "epochs_run": 28,
+  "caps_sent": 28,
+  "cap_dst": "10.102.0.2:9102",
+  "last_flow_caps": {
+    "1": {
+      "max_ap_layer": 6,
+      "tx_cap_layers": 6,
+      "r_tx_pkts": 30,
+      "source_gated": false
+    }
+  }
+}

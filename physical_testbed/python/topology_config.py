@@ -701,3 +701,88 @@ def make_preset_topology(
     )
     cfg.validate()
     return cfg
+
+
+def make_hardware_topology(
+    preset: str = "tree_3sw",
+    ap1_nic: str = "enx000acd333e0d",
+    ap2_nic: str = "",
+    igmp_snooping: bool = False,
+    linear_hops: int = 4,
+    stp_mode: Literal["auto", "on", "off"] = "auto",
+    vnf_placement: Literal["colocated_tx", "dedicated_vnf_host"] = "colocated_tx",
+    fabric_mode: Literal["nonsdn_standalone", "sdn_openflow13"] = "nonsdn_standalone",
+    ofp_controller_ip: str = "127.0.0.1",
+    ofp_controller_port: int = 6653,
+    enable_inband_ctrl_host: bool = True,
+) -> TopologyConfig:
+    """Build isolated 10.0.0.0/24 physical-NIC Mininet hardware topology (10.0.0.10 AP1, 10.0.0.41..90 Pis)."""
+    cfg = make_preset_topology(
+        preset=preset,
+        ues_per_ap=1,
+        igmp_snooping=igmp_snooping,
+        enable_unicast=False,
+        linear_hops=linear_hops,
+        stp_mode=stp_mode,
+        vnf_placement=vnf_placement,
+        fabric_mode=fabric_mode,
+        ofp_controller_ip=ofp_controller_ip,
+        ofp_controller_port=ofp_controller_port,
+        enable_inband_ctrl_host=enable_inband_ctrl_host,
+        ap_qdisc="fifo",
+    )
+    cfg.name = f"hw_{preset}"
+    cfg.subnet_cidr = "10.0.0.0/24"
+    cfg.tx_host_ip = "10.0.0.2/24"
+    cfg.uc_server_ip = "10.0.0.3/24"
+    cfg.vnf_host_ip = "10.0.0.4/24"
+    cfg.ctrl_host_ip = "10.0.0.254/24"
+
+    new_aps: list[ApZoneSpec] = []
+    for ap in cfg.ap_zones:
+        if ap.ap_id == 1:
+            new_aps.append(
+                ApZoneSpec(
+                    ap_id=1,
+                    name="ap1",
+                    edge_switch=ap.edge_switch,
+                    mode="physical",
+                    physical_nic=ap1_nic,
+                    virtual_ues=[],
+                )
+            )
+        elif ap.ap_id == 2 and ap2_nic.strip():
+            new_aps.append(
+                ApZoneSpec(
+                    ap_id=2,
+                    name="ap2",
+                    edge_switch=ap.edge_switch,
+                    mode="physical",
+                    physical_nic=ap2_nic.strip(),
+                    virtual_ues=[],
+                )
+            )
+        else:
+            new_aps.append(
+                ApZoneSpec(
+                    ap_id=ap.ap_id,
+                    name=ap.name,
+                    edge_switch=ap.edge_switch,
+                    mode="virtual",
+                    physical_nic="",
+                    virtual_ues=[
+                        VirtualUeSpec(
+                            ue_id=ap.ap_id,
+                            name=f"stub_ap{ap.ap_id}",
+                            ip_cidr=f"10.0.0.{200 + ap.ap_id}/24",
+                            subscribed=False,
+                            channel=ChannelGemodelSpec(0.0, 1.0),
+                        )
+                    ],
+                    enable_cohosted_unicast=False,
+                )
+            )
+
+    cfg.ap_zones = new_aps
+    cfg.validate()
+    return cfg

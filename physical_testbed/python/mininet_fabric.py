@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from collections import deque
 import ipaddress
+from pathlib import Path
+import re
 import subprocess
 import time
 from typing import Any, Optional
@@ -391,6 +393,24 @@ def compute_upstream_switch_neighbors(topo: TopologyConfig) -> dict[str, list[st
     return upstream
 
 
+def _parse_ipv4_cidrs_from_ip_output(text: str) -> list[str]:
+    """Extract IPv4 CIDR addresses (e.g. '10.0.0.1/24') from `ip -o -4 addr show` output."""
+    return re.findall(r"\binet\s+(\d+\.\d+\.\d+\.\d+/\d+)\b", text or "")
+
+
+def _snapshot_ipv4_cidrs(nic: str) -> list[str]:
+    """Snapshot all currently assigned IPv4 CIDRs on a Linux network interface."""
+    res = subprocess.run(
+        ["ip", "-o", "-4", "addr", "show", "dev", nic],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res.returncode != 0:
+        return []
+    return _parse_ipv4_cidrs_from_ip_output(res.stdout)
+
+
 def _run_host_cmd(cmd: list[str]) -> None:
     """Execute a root-namespace system command, raising RuntimeError on failure."""
     res = subprocess.run(cmd, capture_output=True, text=True, check=False)
@@ -434,9 +454,17 @@ class HybridMininetFabric:
         self.unicast_host_by_ap: dict[int, Any] = {}
         self.physical_attachments: list[tuple[str, str]] = []
         self._mgmt_veths: list[str] = []
+        self._saved_physical_nic_addrs: dict[str, list[str]] = {}
 
     def start(self) -> None:
         """Instantiate Mininet switches/hosts/links and configure OVS, sysctl, RSTP, and tc qdiscs."""
+        try:
+            self._start_impl()
+        except Exception:
+            self.stop()
+            raise
+
+    def _start_impl(self) -> None:
         try:
             from mininet.link import Intf, Link, TCIntf, TCLink
             from mininet.net import Mininet
@@ -673,9 +701,29 @@ class HybridMininetFabric:
 
         # Attach physical NICs if configured
         for edge_sw, nic in self.physical_attachments:
-            for cmd in build_physical_nic_commands(nic):
-                _run_host_cmd(cmd)
+            if not Path(f"/sys/class/net/{nic}").exists():
+                raise RuntimeError(f"Physical NIC '{nic}' not found under /sys/class/net/")
+            port_chk = subprocess.run(
+                ["ovs-vsctl", "port-to-br", nic],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if port_chk.returncode == 0 and port_chk.stdout.strip():
+                old_br = port_chk.stdout.strip()
+                _run_host_cmd(["ovs-vsctl", "--if-exists", "del-port", old_br, nic])
+            if nic not in self._saved_physical_nic_addrs:
+                self._saved_physical_nic_addrs[nic] = _snapshot_ipv4_cidrs(nic)
+            _run_host_cmd(["ip", "-4", "addr", "flush", "dev", nic])
+            _run_host_cmd(["ip", "link", "set", "dev", nic, "up", "promisc", "on"])
+            for feat in ("gro", "gso", "tso", "lro"):
+                subprocess.run(
+                    ["ethtool", "-K", nic, feat, "off"],
+                    capture_output=True,
+                    check=False,
+                )
             Intf(nic, node=self.switches[edge_sw])
+            _run_host_cmd(["ovs-vsctl", "--may-exist", "add-port", edge_sw, nic])
 
         if rstp_enabled:
             self._wait_for_rstp_convergence(timeout_sec=10.0)
@@ -858,29 +906,55 @@ class HybridMininetFabric:
         except (ValueError, IndexError):
             return False
 
+    def ping_from_tx(self, target_ip: str, count: int = 2, timeout_sec: int = 2) -> bool:
+        """Ping an arbitrary IPv4 address from `h_tx` inside the Mininet fabric."""
+        h_tx = self.hosts.get(self.topo.tx_host_name)
+        if h_tx is None:
+            return False
+        res = h_tx.cmd(f"ping -c {int(count)} -W {int(timeout_sec)} {target_ip} >/dev/null 2>&1; echo $?")
+        try:
+            return int(res.strip().splitlines()[-1]) == 0
+        except (ValueError, IndexError):
+            return False
+
     def stop(self) -> None:
-        """Detach physical NICs, clean up mgmt veths, stop Mininet, and delete helper bridges."""
-        for veth_if in self._mgmt_veths:
-            subprocess.run(
-                ["ip", "link", "del", veth_if],
-                capture_output=True,
-                check=False,
-            )
-        self._mgmt_veths.clear()
-        for edge_sw, nic in self.physical_attachments:
-            subprocess.run(
-                ["ovs-vsctl", "--if-exists", "del-port", edge_sw, nic],
-                capture_output=True,
-                check=False,
-            )
-        if self.net is not None:
-            try:
-                self.net.stop()
-            finally:
-                for ap_id in list(self.ap_bridges):
+        """Detach physical NICs, clean up mgmt veths, stop Mininet, delete helper bridges, and restore NIC IPs."""
+        try:
+            for veth_if in self._mgmt_veths:
+                subprocess.run(
+                    ["ip", "link", "del", veth_if],
+                    capture_output=True,
+                    check=False,
+                )
+            self._mgmt_veths.clear()
+            for edge_sw, nic in self.physical_attachments:
+                subprocess.run(
+                    ["ovs-vsctl", "--if-exists", "del-port", edge_sw, nic],
+                    capture_output=True,
+                    check=False,
+                )
+            if self.net is not None:
+                try:
+                    self.net.stop()
+                finally:
+                    for ap_id in list(self.ap_bridges):
+                        subprocess.run(
+                            ["ovs-vsctl", "--if-exists", "del-br", f"ap{ap_id}_br"],
+                            capture_output=True,
+                            check=False,
+                        )
+                    self.net = None
+        finally:
+            for nic, cidrs in list(self._saved_physical_nic_addrs.items()):
+                subprocess.run(
+                    ["ip", "link", "set", "dev", nic, "promisc", "off", "up"],
+                    capture_output=True,
+                    check=False,
+                )
+                for cidr in cidrs:
                     subprocess.run(
-                        ["ovs-vsctl", "--if-exists", "del-br", f"ap{ap_id}_br"],
+                        ["ip", "addr", "replace", cidr, "dev", nic],
                         capture_output=True,
                         check=False,
                     )
-                self.net = None
+            self._saved_physical_nic_addrs.clear()

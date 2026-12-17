@@ -8,7 +8,7 @@ AARCH64_DIR="${TESTBED_ROOT}/build-aarch64"
 DRY_RUN=0
 SUBCMD=""
 HOSTS_CSV=""
-SSH_USER="root"
+SSH_USER="pi"
 REMOTE_DIR="/opt/sdn_fec"
 OUT_DIR="/dev/shm/sdn_fec_testbed/pi_collect"
 CTRL_IP="10.1.0.254"
@@ -21,6 +21,8 @@ AP_ID="1"
 DURATION_SEC="0"
 SAVE_TS=0
 REF_TS=""
+NTP_SERVER=""
+MAX_OFFSET_MS="5.0"
 
 usage() {
     cat <<'EOF'
@@ -31,6 +33,7 @@ All live logs, CSVs, JSONs, and TS captures on Pis write strictly under /dev/shm
 
 Subcommands:
   deploy       Verify aarch64 ELF binaries and copy udp_rx_app + fec_rx_decoder to Pis
+  sync-ntp     Copy pi_setup_ntp.sh to Pis and sync clocks to --ntp-server in parallel
   check-ntp    Verify chrony/NTP time synchronization across all Pi hosts
   start-rx     Disable Wi-Fi power_save and launch udp_rx_app + fec_rx_decoder on Pis
   stop-rx      Gracefully stop fec_rx_decoder and udp_rx_app on Pis (SIGTERM)
@@ -38,11 +41,13 @@ Subcommands:
   score-qoe    Compute ffmpeg PSNR & SSIM for any collected .ts captures against --ref-ts
 
 Options:
-  --hosts <ip1,ip2,...>        Comma-separated Pi hostnames or IPv4 addresses
-  --user <name>                SSH user (default: root)
+  --hosts <ip1,ip2,...>        Comma-separated Pi hostnames or ranges (e.g. p1-p25)
+  --user <name>                SSH user (default: pi)
   --remote-dir <path>          Remote install dir on Pis (default: /opt/sdn_fec)
   --out-dir <path>             Local /dev/shm collection dir (default: /dev/shm/sdn_fec_testbed/pi_collect)
   --ctrl-ip <IPv4>             In-band telemetry collector h_ctrl IP (default: 10.1.0.254)
+  --ntp-server <IPv4>          Expected/target local NTP server IPv4 for sync-ntp/check-ntp
+  --max-offset-ms <float>      Max allowed abs clock offset ms in check-ntp (default: 5.0)
   --wifi-iface <name>          Pi wireless interface (default: wlan0)
   --feedback-mode <mode>       off | compact_et_udp | rfc3611_rtcp_xr (default: compact_et_udp)
   --listen-port <port>         Multicast UDP listen port (default: 5001)
@@ -87,6 +92,14 @@ while [[ $# -gt 0 ]]; do
             CTRL_IP="${2:-}"
             shift 2
             ;;
+        --ntp-server)
+            NTP_SERVER="${2:-}"
+            shift 2
+            ;;
+        --max-offset-ms)
+            MAX_OFFSET_MS="${2:-}"
+            shift 2
+            ;;
         --wifi-iface)
             WIFI_IFACE="${2:-}"
             shift 2
@@ -123,7 +136,7 @@ while [[ $# -gt 0 ]]; do
             REF_TS="${2:-}"
             shift 2
             ;;
-        deploy|check-ntp|start-rx|stop-rx|collect|score-qoe)
+        deploy|sync-ntp|check-ntp|start-rx|stop-rx|collect|score-qoe)
             if [[ -n "${SUBCMD}" ]]; then
                 echo "ERROR: Multiple subcommands specified (${SUBCMD} and $1)" >&2
                 exit 2
@@ -140,7 +153,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ -z "${SUBCMD}" ]]; then
-    echo "ERROR: Missing subcommand (deploy|check-ntp|start-rx|stop-rx|collect|score-qoe)" >&2
+    echo "ERROR: Missing subcommand (deploy|sync-ntp|check-ntp|start-rx|stop-rx|collect|score-qoe)" >&2
     usage >&2
     exit 2
 fi
@@ -160,10 +173,74 @@ parse_hosts() {
         echo "ERROR: --hosts <ip1,ip2,...> is required for subcommand '${SUBCMD}'" >&2
         exit 2
     fi
-    IFS=',' read -r -a HOST_ARR <<< "${HOSTS_CSV}"
+    HOST_ARR=()
+    local -A seen=()
+    local raw_parts=()
+    IFS=',' read -r -a raw_parts <<< "${HOSTS_CSV}"
+    local tok start end i h
+    for tok in "${raw_parts[@]}"; do
+        tok="${tok//[[:space:]]/}"
+        [[ -z "${tok}" ]] && continue
+        if [[ "${tok}" =~ ^p([0-9]+)-p([0-9]+)$ ]]; then
+            start=$((10#${BASH_REMATCH[1]}))
+            end=$((10#${BASH_REMATCH[2]}))
+            if (( start < 1 || end < start )); then
+                echo "ERROR: Invalid host range '${tok}'" >&2
+                exit 2
+            fi
+            for (( i=start; i<=end; i++ )); do
+                h="p${i}"
+                if [[ -z "${seen[$h]:-}" ]]; then
+                    seen["$h"]=1
+                    HOST_ARR+=("$h")
+                fi
+            done
+        elif [[ "${tok}" =~ ^([0-9]+)-([0-9]+)$ ]]; then
+            start=$((10#${BASH_REMATCH[1]}))
+            end=$((10#${BASH_REMATCH[2]}))
+            if (( start < 1 || end > 99 || end < start )); then
+                echo "ERROR: Invalid numeric host range '${tok}'" >&2
+                exit 2
+            fi
+            for (( i=start; i<=end; i++ )); do
+                h="p${i}"
+                if [[ -z "${seen[$h]:-}" ]]; then
+                    seen["$h"]=1
+                    HOST_ARR+=("$h")
+                fi
+            done
+        elif [[ "${tok}" =~ ^([0-9]+)$ ]]; then
+            start=$((10#${BASH_REMATCH[1]}))
+            if (( start < 1 || start > 99 )); then
+                echo "ERROR: Invalid numeric host '${tok}'" >&2
+                exit 2
+            fi
+            h="p${start}"
+            if [[ -z "${seen[$h]:-}" ]]; then
+                seen["$h"]=1
+                HOST_ARR+=("$h")
+            fi
+        else
+            if [[ -z "${seen[$tok]:-}" ]]; then
+                seen["$tok"]=1
+                HOST_ARR+=("$tok")
+            fi
+        fi
+    done
+    if [[ ${#HOST_ARR[@]} -eq 0 ]]; then
+        echo "ERROR: No hosts resolved from '${HOSTS_CSV}'" >&2
+        exit 2
+    fi
 }
 
 SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new)
+
+SUDO_CMD=""
+SUDO_PFX=""
+if [[ "${SSH_USER}" != "root" ]]; then
+    SUDO_CMD="sudo -n"
+    SUDO_PFX="${SUDO_CMD} "
+fi
 
 case "${SUBCMD}" in
     deploy)
@@ -182,21 +259,54 @@ case "${SUBCMD}" in
         done
         for host in "${HOST_ARR[@]}"; do
             run_or_echo ssh "${SSH_OPTS[@]}" "${SSH_USER}@${host}" \
-                "uname -m | grep -qx 'aarch64' && mkdir -p '${REMOTE_DIR}' /dev/shm/sdn_fec_testbed"
+                "uname -m | grep -qx 'aarch64' && ${SUDO_PFX}mkdir -p '${REMOTE_DIR}' /dev/shm/sdn_fec_testbed && ${SUDO_PFX}chown '${SSH_USER}:${SSH_USER}' '${REMOTE_DIR}' && ${SUDO_PFX}chmod 777 /dev/shm/sdn_fec_testbed"
             run_or_echo scp "${SSH_OPTS[@]}" \
                 "${AARCH64_DIR}/udp_rx_app" "${AARCH64_DIR}/fec_rx_decoder" \
                 "${SSH_USER}@${host}:${REMOTE_DIR}/"
             run_or_echo ssh "${SSH_OPTS[@]}" "${SSH_USER}@${host}" \
-                "chmod 755 '${REMOTE_DIR}/udp_rx_app' '${REMOTE_DIR}/fec_rx_decoder'"
+                "${SUDO_PFX}chmod 755 '${REMOTE_DIR}/udp_rx_app' '${REMOTE_DIR}/fec_rx_decoder'"
         done
+        ;;
+
+    sync-ntp)
+        parse_hosts
+        if [[ -z "${NTP_SERVER}" ]]; then
+            echo "ERROR: --ntp-server <IPv4> is required for subcommand 'sync-ntp'" >&2
+            exit 2
+        fi
+        if [[ "${DRY_RUN}" -eq 1 ]]; then
+            for host in "${HOST_ARR[@]}"; do
+                run_or_echo scp "${SSH_OPTS[@]}" \
+                    "${SCRIPT_DIR}/pi_setup_ntp.sh" \
+                    "${SSH_USER}@${host}:setup_ntp.sh"
+                run_or_echo ssh "${SSH_OPTS[@]}" "${SSH_USER}@${host}" \
+                    "chmod 755 ~/setup_ntp.sh && ~/setup_ntp.sh --server '${NTP_SERVER}'"
+            done
+        else
+            python3 "${TESTBED_ROOT}/python/ntp_status_parser.py" \
+                --mode sync-ntp \
+                --user "${SSH_USER}" \
+                --ntp-server "${NTP_SERVER}" \
+                --script-path "${SCRIPT_DIR}/pi_setup_ntp.sh" \
+                "${HOST_ARR[@]}"
+        fi
         ;;
 
     check-ntp)
         parse_hosts
-        for host in "${HOST_ARR[@]}"; do
-            run_or_echo ssh "${SSH_OPTS[@]}" "${SSH_USER}@${host}" \
-                "if command -v chronyc >/dev/null 2>&1; then chronyc tracking; else timedatectl status; fi"
-        done
+        if [[ "${DRY_RUN}" -eq 1 ]]; then
+            for host in "${HOST_ARR[@]}"; do
+                run_or_echo ssh "${SSH_OPTS[@]}" "${SSH_USER}@${host}" \
+                    "if command -v chronyc >/dev/null 2>&1; then chronyc tracking; else timedatectl status; fi"
+            done
+        else
+            python3 "${TESTBED_ROOT}/python/ntp_status_parser.py" \
+                --mode check-ntp \
+                --user "${SSH_USER}" \
+                --ntp-server "${NTP_SERVER}" \
+                --max-offset-ms "${MAX_OFFSET_MS}" \
+                "${HOST_ARR[@]}"
+        fi
         ;;
 
     start-rx)
@@ -209,13 +319,14 @@ case "${SUBCMD}" in
             fi
             remote_cmd=$(
                 cat <<EOF
+umask 0022
 mkdir -p /dev/shm/sdn_fec_testbed
-iw dev ${WIFI_IFACE} set power_save off || true
-ip route replace 224.0.0.0/4 dev ${WIFI_IFACE} || true
-sysctl -qw net.ipv4.conf.all.rp_filter=0
-sysctl -qw net.ipv4.conf.${WIFI_IFACE}.rp_filter=0
-sysctl -qw net.ipv4.conf.${WIFI_IFACE}.force_igmp_version=2
-nohup ${REMOTE_DIR}/udp_rx_app \
+if command -v iw >/dev/null 2>&1; then ${SUDO_PFX}iw dev ${WIFI_IFACE} set power_save off || true; else ${SUDO_PFX}/sbin/iwconfig ${WIFI_IFACE} power off || true; fi
+${SUDO_PFX}ip route replace 224.0.0.0/4 dev ${WIFI_IFACE} || true
+${SUDO_PFX}sysctl -qw net.ipv4.conf.all.rp_filter=0
+${SUDO_PFX}sysctl -qw net.ipv4.conf.${WIFI_IFACE}.rp_filter=0
+${SUDO_PFX}sysctl -qw net.ipv4.conf.${WIFI_IFACE}.force_igmp_version=2
+nohup ${SUDO_PFX}${REMOTE_DIR}/udp_rx_app \
   --listen-ip 127.0.0.1 --listen-port 5002 \
   --ue-id ${ue_idx} --flow-id 1 --rt-prio 45 \
   --duration-sec ${DURATION_SEC} --idle-exit-ms 3000 --max-wait-sec 120 \
@@ -224,7 +335,7 @@ nohup ${REMOTE_DIR}/udp_rx_app \
   --summary-json /dev/shm/sdn_fec_testbed/rx_ue${ue_idx}_summary.json \
   --quiet >/dev/shm/sdn_fec_testbed/udp_rx_ue${ue_idx}.log 2>&1 &
 sleep 0.2
-nohup ${REMOTE_DIR}/fec_rx_decoder \
+nohup ${SUDO_PFX}${REMOTE_DIR}/fec_rx_decoder \
   --listen-port ${LISTEN_PORT} \
   --sys-group ${SYS_GROUP} --rep-group ${REP_GROUP} \
   --iface ${WIFI_IFACE} --wifi-iface ${WIFI_IFACE} --disable-wifi-ps \
@@ -246,7 +357,7 @@ EOF
         parse_hosts
         for host in "${HOST_ARR[@]}"; do
             run_or_echo ssh "${SSH_OPTS[@]}" "${SSH_USER}@${host}" \
-                "pkill -TERM -f '${REMOTE_DIR}/fec_rx_decoder' || true; pkill -TERM -f '${REMOTE_DIR}/udp_rx_app' || true"
+                "${SUDO_PFX}pkill -TERM -f '${REMOTE_DIR}/fec_rx_decoder' || true; ${SUDO_PFX}pkill -TERM -f '${REMOTE_DIR}/udp_rx_app' || true"
         done
         ;;
 

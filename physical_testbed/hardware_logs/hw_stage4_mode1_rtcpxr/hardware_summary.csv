@@ -1,0 +1,2 @@
+arch,num_pis,mean_pre_fec_loss_pct,mean_post_fec_pdr,worst_post_fec_pdr,mean_frame_pdr,mean_kf_pdr,prov_k_or_layers,mean_owd_p50_us,max_owd_p99_us,tx_ing_mbps,ap_wire_mbps,iperf3_tcp_mbps,tcam_rules,flow_mods,barrier_us,fb_kbps
+sdn_mode1,25,3.405,0.9982,0.9975,0.9982,0.9982,L6.5/r=43,3578.6,184960.5,6.655,6.655,39.44,52,129,638.3,23.381

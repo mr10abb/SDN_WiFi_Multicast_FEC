@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+import os
 from pathlib import Path
 import shutil
 import socket
@@ -499,25 +500,54 @@ def test_wireshark_al_fec_and_rtcp_xr_pcap() -> None:
 
     assert sample_pcap.read_bytes()[:4] == b"\xd4\xc3\xb2\xa1"
 
+    tshark_bin = shutil.which("tshark")
     wireshark_bin = shutil.which("wireshark")
-    assert wireshark_bin is not None
+    assert tshark_bin is not None or wireshark_bin is not None
     disp_filter = (
         '(sdn_al_fec.sbn && sdn_rtp.crc_status == "OK") || '
         "(rtcp.xr.bt == 7) || (sdn_et_fb.ue_id == 1) || (sdn_nb_cap.magic == 0x4e42)"
     )
-    try:
+    if tshark_bin is not None:
+        sample_pcap.parent.chmod(0o755)
+        sample_pcap.chmod(0o644)
+        cmd = [
+            tshark_bin,
+            "-X",
+            f"lua_script:{TESTBED_ROOT / 'wireshark' / 'sdn_rtp_probe.lua'}",
+            "-X",
+            f"lua_script:{TESTBED_ROOT / 'wireshark' / 'sdn_al_fec.lua'}",
+            "-r",
+            str(sample_pcap),
+            "-Y",
+            disp_filter,
+        ]
+        if os.geteuid() == 0 and shutil.which("runuser") is not None:
+            cmd = ["runuser", "-u", "nobody", "--", *cmd]
         proc = subprocess.run(
-            [wireshark_bin, "-r", str(sample_pcap), "-Y", disp_filter],
-            env={"PATH": "/usr/bin:/bin", "QT_QPA_PLATFORM": "offscreen", "HOME": str(Path.home())},
+            cmd,
             capture_output=True,
             text=True,
-            timeout=2.0,
+            timeout=10.0,
             check=False,
         )
-        # If wireshark exited before timeout, verify zero Lua/filter errors
+        assert proc.returncode == 0, f"stderr={proc.stderr}\nstdout={proc.stdout}"
         assert "Lua Error" not in proc.stderr
-        assert "invalid" not in proc.stderr.lower()
-    except subprocess.TimeoutExpired as exc:
-        stderr_txt = (exc.stderr or b"").decode("utf-8", errors="replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
-        assert "Lua Error" not in stderr_txt
-        assert "dfilter" not in stderr_txt.lower()
+        assert len([ln for ln in proc.stdout.splitlines() if ln.strip()]) >= 5
+    else:
+        assert wireshark_bin is not None
+        try:
+            proc = subprocess.run(
+                [wireshark_bin, "-r", str(sample_pcap), "-Y", disp_filter],
+                env={"PATH": "/usr/bin:/bin", "QT_QPA_PLATFORM": "offscreen", "HOME": str(Path.home())},
+                capture_output=True,
+                text=True,
+                timeout=2.0,
+                check=False,
+            )
+            # If wireshark exited before timeout, verify zero Lua/filter errors
+            assert "Lua Error" not in proc.stderr
+            assert "invalid" not in proc.stderr.lower()
+        except subprocess.TimeoutExpired as exc:
+            stderr_txt = (exc.stderr or b"").decode("utf-8", errors="replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
+            assert "Lua Error" not in stderr_txt
+            assert "dfilter" not in stderr_txt.lower()

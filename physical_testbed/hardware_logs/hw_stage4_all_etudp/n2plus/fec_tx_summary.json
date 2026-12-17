@@ -1,0 +1,21 @@
+{
+  "flow_id": 1,
+  "tx_mode": "n2plus_nonsdn",
+  "codec_mode": "auto",
+  "active_codec": "RS_256",
+  "elapsed_sec": 19.4993,
+  "active_stream_sec": 18.2181,
+  "sys_pkts_sent": 6839,
+  "sys_bytes_sent": 9027480,
+  "rep_pkts_sent": 1455,
+  "rep_bytes_sent": 1930785,
+  "blocks_encoded": 89,
+  "codec_switches": 0,
+  "rs_blocks": 89,
+  "rq_blocks": 0,
+  "enc_us_mean": 152.91,
+  "enc_us_p95": 277.60,
+  "mtu_warnings": 0,
+  "send_errors": 0,
+  "cap_layers_last": 4
+}

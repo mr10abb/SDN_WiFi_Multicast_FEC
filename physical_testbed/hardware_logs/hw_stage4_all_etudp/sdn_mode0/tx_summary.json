@@ -1,0 +1,17 @@
+{
+  "flow_id": 1,
+  "ssrc": "0x53440001",
+  "profile": "cbr",
+  "dst_ip": "127.0.0.1",
+  "dst_port": 6000,
+  "rtp_ext": true,
+  "rtp_pt": 96,
+  "elapsed_sec": 17.9978,
+  "total_pkts": 6839,
+  "total_udp_bytes": 9000124,
+  "total_frames": 6839,
+  "total_keyframes": 6839,
+  "avg_udp_mbps": 4.0005,
+  "send_errors": 0,
+  "max_pacing_lateness_us": 1385.4
+}
