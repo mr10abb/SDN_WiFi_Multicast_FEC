@@ -84,7 +84,7 @@ All C++17 builds (`x86_64` AVX2 + `aarch64` NEON), OpenFlow 1.3 (`os-ken 5.0.0`)
 cd /home/mr14aco/SDN_WiFi_Multicast_FEC/physical_testbed
 
 # Build sdn-wifi-multicast-fec:24.04 and run full container self-test:
-#   5/5 CTest suites (incl. ffmpeg MPEG-TS), 4/4 aarch64 ELFs, 29/29 pytest
+#   6/6 CTest suites (incl. ffmpeg MPEG-TS & b210_awgn_suite), 4/4 aarch64 ELFs, 30/30 pytest
 ./scripts/run_in_docker.sh --build self-test
 ```
 - `docker/entrypoint.sh` automatically detects `OVS_MODE=host-shared` vs. `container-managed` (`ovsdb-server` + `ovs-vswitchd` with `EXIT` cleanup) and seeds named Docker build volumes (`sdn_fec_build_x86_64`, `sdn_fec_build_aarch64`) for fast incremental Ninja rebuilds.
@@ -183,4 +183,25 @@ cd /home/mr14aco/SDN_WiFi_Multicast_FEC/physical_testbed
   --arch sdn_mode1 --pi-hosts p1-p25 --ap1-channel 48 --feedback-mode rfc3611_rtcp_xr \
   --with-iperf3 --duration-sec 18 \
   --archive-dir /workspace/physical_testbed/hardware_logs
+```
+
+---
+
+## 8. Host RF USRP B210 AWGN Generator (`b210_awgn_generator` & `python/b210_awgn_client.py`)
+
+Controls programmable IEEE 802.11 band-limited AWGN and bursty CTMC co-channel interference for `Exp H1–H3` ([07_b210_awgn_generator_spec.md](file:///home/mr14aco/SDN_WiFi_Multicast_FEC/physical_testbed/specs/07_b210_awgn_generator_spec.md)):
+- **Native Host Build vs. Docker Mock Fallback:** On the Ubuntu 24.04 host (`libuhd-dev 4.6`, `SDN_TESTBED_HAS_UHD=1`), `b210_awgn_generator` drives the Ettus USRP B210 directly over USB 3.0 (`192 MB/s` `sc16`, `mlockall()` + `SCHED_FIFO` priority `60`). Inside UHD-less Docker containers (`SDN_TESTBED_HAS_UHD=0`), the same CMake build compiles `b210_awgn_generator` (`--sink mock` / `--mock-uhd`) and `test_b210_awgn` (`8/8` offline `b210_awgn_suite` CTest checks).
+- **RF, DSP & IEEE 802.11-2020 `AC_VI` CTMC Defaults:** Channel `48` (`5240 MHz`), `+12 MHz` out-of-band LO offset (`46.2 MHz` auto-widened AD9361 analog TX LPF), `48 MS/s` complex rate, `18 MHz` 129-tap Kaiser-windowed sinc FIR (`-10.5 dBFS`, `AVX2` + portable scalar), timed `SOB`/`EOB` hardware bursts (`ATR_IDLE` during `OFF`, zero `IQ=[0,0]` samples transmitted during `OFF` gaps, `2.0 us` Hann edge ramp), and `10 ms`-free IEEE 802.11-2020 `WMM AC_VI` TXOP CTMC (`mean_on_ms = 3.008`, auto `mean_off_ms` derived from `duty_pct` with stationary startup coin flip).
+
+```bash
+cd /home/mr14aco/SDN_WiFi_Multicast_FEC/physical_testbed
+
+# Launch host RF daemon on Channel 48 with 5 s dead-man lease watchdog (UDP :9105)
+./build-x86_64/b210_awgn_generator --channel 48 --ctrl-ip 127.0.0.1 --ctrl-port 9105 --watchdog-ms 5000
+
+# Live UDP :9105 control from host or --network=host Docker container
+python3 python/b210_awgn_client.py status
+python3 python/b210_awgn_client.py set --mode ctmc --duty-pct 25 --gain-db 45
+python3 python/b210_awgn_client.py mute
+python3 python/b210_awgn_client.py stop
 ```

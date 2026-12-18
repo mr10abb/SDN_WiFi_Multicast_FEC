@@ -170,3 +170,43 @@ target_compile_options(test_v3_control_core PRIVATE ${TESTBED_CXX_FLAGS})
 target_link_libraries(test_v3_control_core PRIVATE sdn_v3_control_core sdn_fec_codecs Threads::Threads)
 
 add_test(NAME v3_control_core_suite COMMAND test_v3_control_core)
+
+# Stage 5: Host RF USRP B210 Programmable AWGN / CTMC Generator (x86_64 host/container only)
+if(NOT CMAKE_CROSSCOMPILING)
+    find_package(UHD QUIET)
+
+    add_executable(b210_awgn_generator
+        cpp/src/b210_awgn_generator.cpp
+        cpp/src/b210_uhd_sink.cpp
+    )
+    target_include_directories(b210_awgn_generator PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/cpp/include
+    )
+    target_compile_options(b210_awgn_generator PRIVATE ${TESTBED_CXX_FLAGS})
+    target_link_libraries(b210_awgn_generator PRIVATE Threads::Threads)
+
+    add_executable(test_b210_awgn
+        cpp/tests/test_b210_awgn.cpp
+        cpp/src/b210_uhd_sink.cpp
+    )
+    target_include_directories(test_b210_awgn PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/cpp/include
+    )
+    target_compile_options(test_b210_awgn PRIVATE ${TESTBED_CXX_FLAGS})
+    target_link_libraries(test_b210_awgn PRIVATE Threads::Threads)
+
+    if(UHD_FOUND)
+        target_compile_definitions(b210_awgn_generator PRIVATE SDN_TESTBED_HAS_UHD=1)
+        target_include_directories(b210_awgn_generator SYSTEM PRIVATE ${UHD_INCLUDE_DIRS})
+        target_link_libraries(b210_awgn_generator PRIVATE ${UHD_LIBRARIES})
+
+        target_compile_definitions(test_b210_awgn PRIVATE SDN_TESTBED_HAS_UHD=1)
+        target_include_directories(test_b210_awgn SYSTEM PRIVATE ${UHD_INCLUDE_DIRS})
+        target_link_libraries(test_b210_awgn PRIVATE ${UHD_LIBRARIES})
+    else()
+        target_compile_definitions(b210_awgn_generator PRIVATE SDN_TESTBED_HAS_UHD=0)
+        target_compile_definitions(test_b210_awgn PRIVATE SDN_TESTBED_HAS_UHD=0)
+    endif()
+
+    add_test(NAME b210_awgn_suite COMMAND test_b210_awgn)
+endif()

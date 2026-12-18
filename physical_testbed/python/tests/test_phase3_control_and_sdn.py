@@ -12,6 +12,7 @@ import socket
 import struct
 import subprocess
 import sys
+import threading
 import time
 import uuid
 
@@ -20,6 +21,11 @@ from os_ken.ofproto import ofproto_v1_3, ofproto_v1_3_parser
 from os_ken.topology.switches import LLDPPacket
 import pytest
 
+from b210_awgn_client import (
+    B210AwgnClient,
+    B210AwgnError,
+    build_arg_parser as b210_build_arg_parser,
+)
 from logging_server import TelemetryServer
 from mininet_fabric import (
     build_ap_air_qdisc_commands,
@@ -1568,3 +1574,194 @@ def test_stage4_hardware_closed_loop_metrics_and_plan() -> None:
         assert "BarrierUs" in table_txt
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
+
+
+def test_b210_awgn_client_and_binary_udp_control() -> None:
+    """Test 16: UDP :9105 JSON client (mock responder + live binary subprocess when built)."""
+    # 1. Verify CLI parser accepts all Stage 5 subcommands cleanly
+    for argv in (
+        ["status"],
+        ["mute"],
+        ["unmute", "--lease-ms", "5000"],
+        ["reset-stats"],
+        ["stop"],
+        ["set", "--mode", "ctmc", "--duty-pct", "30.0", "--mean-on-ms", "3.008", "--gain-db", "42.0", "--channel", "48"],
+    ):
+        ns = b210_build_arg_parser().parse_args(argv)
+        assert ns.subcmd == argv[0]
+
+    # 2. In-process mock UDP JSON responder covering full command + error matrix
+    state: dict[str, object] = {
+        "epoch_seq": 0,
+        "mode": "off",
+        "muted": False,
+        "channel": 48,
+        "freq_hz": 5240.0e6,
+        "lo_offset_hz": 12.0e6,
+        "analog_bw_hz": 46.2e6,
+        "noise_bw_hz": 18.0e6,
+        "sample_rate_hz": 48.0e6,
+        "gain_db": 0.0,
+        "effective_gain_db": 0.0,
+        "rms_dbfs": -10.5,
+        "duty_pct": 0.0,
+        "mean_on_ms": 3.008,
+        "mean_off_ms": 0.0,
+        "period_ms": 25.0,
+        "lease_ms": 0,
+        "bursts_sent": 0,
+        "samples_sent": 0,
+        "effective_duty_pct": 0.0,
+        "underflows": 0,
+        "late_commands": 0,
+        "seq_errors": 0,
+        "watchdog_mutes": 0,
+        "lo_locked": True,
+    }
+
+    srv = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    srv.bind(("127.0.0.1", 0))
+    srv.settimeout(0.1)
+    mock_port = srv.getsockname()[1]
+    stop_evt = threading.Event()
+
+    def _serve_mock() -> None:
+        while not stop_evt.is_set():
+            try:
+                data, addr = srv.recvfrom(4096)
+            except TimeoutError:
+                continue
+            except OSError:
+                break
+            req = json.loads(data.decode("utf-8"))
+            cmd = req.get("cmd", "")
+            if cmd == "force_malformed":
+                srv.sendto(b"{not-valid-json", addr)
+                continue
+            if cmd == "force_fail":
+                srv.sendto(json.dumps({"ok": False, "cmd": cmd, "error": "injected failure"}).encode("utf-8"), addr)
+                continue
+            state["epoch_seq"] = int(state["epoch_seq"]) + 1
+            if cmd == "set":
+                for key in ("mode", "channel", "gain_db", "rms_dbfs", "duty_pct", "mean_on_ms", "period_ms", "lease_ms"):
+                    if key in req:
+                        state[key] = req[key]
+                d = float(state["duty_pct"]) / 100.0
+                if "mean_off_ms" in req and float(req["mean_off_ms"]) > 0.0:
+                    state["mean_off_ms"] = float(req["mean_off_ms"])
+                elif 0.0 < d < 1.0:
+                    state["mean_off_ms"] = float(state["mean_on_ms"]) * (1.0 - d) / d
+                state["bursts_sent"] = int(state["bursts_sent"]) + 5
+                state["effective_gain_db"] = 0.0 if state["muted"] else state["gain_db"]
+            elif cmd == "mute":
+                state["muted"] = True
+                state["effective_gain_db"] = 0.0
+            elif cmd == "unmute":
+                state["muted"] = False
+                state["effective_gain_db"] = state["gain_db"]
+            elif cmd == "reset_stats":
+                state["bursts_sent"] = 0
+                state["samples_sent"] = 0
+            elif cmd == "stop":
+                stop_evt.set()
+            reply = {"ok": True, "cmd": cmd, "error": "", **state}
+            srv.sendto(json.dumps(reply).encode("utf-8"), addr)
+
+    th = threading.Thread(target=_serve_mock, daemon=True)
+    th.start()
+    try:
+        with B210AwgnClient(host="127.0.0.1", port=mock_port, timeout_sec=0.5) as cli:
+            st0 = cli.status()
+            assert st0["ok"] is True
+            assert st0["mean_on_ms"] == pytest.approx(3.008)
+
+            st_set = cli.set_params(
+                mode="ctmc",
+                duty_pct=30.0,
+                mean_on_ms=3.008,
+                gain_db=42.0,
+                channel=48,
+                lease_ms=5000,
+            )
+            assert st_set["mean_off_ms"] == pytest.approx(3.008 * 0.7 / 0.3, rel=1e-6)
+            assert st_set["freq_hz"] == pytest.approx(5240.0e6)
+
+            assert cli.mute()["muted"] is True
+            assert cli.unmute(lease_ms=3000)["muted"] is False
+            assert cli.reset_stats()["bursts_sent"] == 0
+
+            with pytest.raises(B210AwgnError, match="injected failure"):
+                cli.request({"cmd": "force_fail"})
+            with pytest.raises(B210AwgnError, match="Malformed JSON"):
+                cli.request({"cmd": "force_malformed"})
+
+            assert cli.stop()["ok"] is True
+    finally:
+        stop_evt.set()
+        th.join(timeout=1.5)
+        srv.close()
+
+    # Verify timeout handling against an unbound/silent port
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as closed_s:
+        closed_s.bind(("127.0.0.1", 0))
+        unused_port = closed_s.getsockname()[1]
+    with B210AwgnClient(host="127.0.0.1", port=unused_port, timeout_sec=0.05) as cli_tmo:
+        with pytest.raises(B210AwgnError):
+            cli_tmo.status()
+
+    # 3. Live compiled b210_awgn_generator --sink mock verification (executes when C++ binary is built)
+    b210_bin = Path(__file__).resolve().parents[2] / "build-x86_64" / "b210_awgn_generator"
+    if b210_bin.exists():
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s_free:
+            s_free.bind(("127.0.0.1", 0))
+            live_port = s_free.getsockname()[1]
+
+        proc = subprocess.Popen(
+            [str(b210_bin), "--sink", "mock", "--ctrl-port", str(live_port), "--quiet"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            with B210AwgnClient(host="127.0.0.1", port=live_port, timeout_sec=1.0) as cli:
+                deadline = time.monotonic() + 2.5
+                st_live = None
+                while time.monotonic() < deadline:
+                    try:
+                        st_live = cli.status()
+                        break
+                    except B210AwgnError:
+                        time.sleep(0.05)
+                assert st_live is not None and st_live["ok"] is True
+
+                resp_set = cli.set_params(
+                    mode="ctmc",
+                    duty_pct=30.0,
+                    mean_on_ms=3.008,
+                    gain_db=42.0,
+                    channel=48,
+                )
+                assert resp_set["ok"] is True
+                assert resp_set["mean_off_ms"] == pytest.approx(3.008 * 0.7 / 0.3, rel=1e-4)
+                assert resp_set["freq_hz"] == pytest.approx(5240.0e6, rel=1e-9)
+                assert resp_set["lo_offset_hz"] == pytest.approx(12.0e6, rel=1e-9)
+
+                time.sleep(0.15)
+                st_active = cli.status()
+                assert st_active["ok"] is True
+                assert st_active["bursts_sent"] > 0
+
+                assert cli.mute()["muted"] is True
+                assert cli.unmute()["muted"] is False
+                assert cli.reset_stats()["ok"] is True
+                assert cli.stop()["ok"] is True
+
+            rc = proc.wait(timeout=3.0)
+            assert rc == 0, f"stderr={proc.stderr.read() if proc.stderr else ''}"
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=2.0)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
