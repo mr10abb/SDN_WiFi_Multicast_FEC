@@ -6,3 +6,8 @@ __pycache__/
 **/.pytest_cache/
 physical_testbed/.venv/
 physical_testbed/build-*/
+matlab_v4/results/_seed_cache/
+ns-3/experiments/results_v4/raw/.tmp/
+ns-3/experiments/results_v4/campaign_console.log
+journal_1_writing/*.log
+mathematical_model_v4/*.log

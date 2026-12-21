@@ -1,5 +1,5 @@
 \RequirePackage[T1]{fontenc}
-\documentclass[journal,10pt,twocolumn]{IEEEtran}
+\documentclass[10pt,journal,twocolumn,twoside]{IEEEtran}
 
 \usepackage{amsmath,amssymb,amsfonts}
 \usepackage{mathtools}
@@ -7,353 +7,611 @@
 \usepackage{booktabs}
 \usepackage{array}
 \usepackage{cite}
-\usepackage{xcolor}
+\usepackage{graphicx}
 \usepackage[ruled,vlined,linesnumbered]{algorithm2e}
+
+\interdisplaylinepenalty=2500
 
 \newtheorem{theorem}{Theorem}
 \newtheorem{remark}{Remark}
 \DeclareMathOperator{\popcount}{popcount}
-
-% Crisp editorial blueprint block sized strictly to \columnwidth
-\newcommand{\blueprintbox}[1]{%
-  \par\smallskip\noindent
-  \fcolorbox{black!50}{gray!7}{%
-    \parbox{\dimexpr\columnwidth-2\fboxsep-2\fboxrule\relax}{%
-      \footnotesize\raggedright #1%
-    }%
-  }\par\smallskip
-}
-
-% Figure placeholder box sized automatically to \linewidth (figure or figure*)
-\newcommand{\figplaceholder}[3]{%
-  \centering
-  \fcolorbox{black!55}{gray!4}{%
-    \parbox[c][#1][c]{\dimexpr\linewidth-2\fboxsep-2\fboxrule\relax}{%
-      \centering\footnotesize
-      \textbf{#2}\\[4pt]
-      \begin{minipage}{0.94\linewidth}\raggedright\scriptsize #3\end{minipage}
-    }%
-  }%
-}
+\DeclareMathOperator{\clip}{clip}
+\DeclareMathOperator{\Var}{Var}
+\DeclareMathOperator{\Cov}{Cov}
 
 \begin{document}
 
-\title{Congestion-Guarded In-Network Adaptive AL-FEC for Ubiquitous Wi-Fi Multicast Over Wired SDN and Unmodified Commodity Access Points}
+\title{Software-Defined In-Network FEC Adaptation for High-Density Multicast Over Wi-Fi Access Points}
 
-\author{Author Names (Target Venue: IEEE/ACM Trans. Netw. / IEEE TMC / IEEE TNSM --- Manuscript Skeleton \& Content-Triage Blueprint)%
-\thanks{Manuscript skeleton and content-triage blueprint prepared for submission to IEEE/ACM Transactions on Networking / IEEE Transactions on Mobile Computing / IEEE Transactions on Network and Service Management. Target page budget: 14.00 double-column IEEE pages (main paper) plus $\sim$6.0 pages of IEEE Xplore Online Supplementary Material (Appendices~S-A through~S-E).}}
+\author{Matthew~Robinson and Pandelis~Kourtessis%
+\thanks{M.~Robinson and P.~Kourtessis are with the School of Physics, Engineering and Computer Science, University of Hertfordshire, Hatfield AL10~9AB, U.K. (e-mail: m.robinson20@herts.ac.uk; p.kourtessis@herts.ac.uk).}%
+\thanks{Detailed line-by-line mathematical proofs of Theorems~1--4 and extended parameter-sensitivity evaluations are provided in the accompanying Online Supplementary Material.}}
+
+\markboth{}{}
 
 \maketitle
 
 \begin{abstract}
-\textbf{[Structured Abstract Outline --- Target: $\sim$220 words]}
-\emph{(i)~Problem \& Trilemma:} High-density IEEE~802.11 multicast deployments (10--150+ user equipments [UEs] per access point [AP]) suffer from the \emph{Wi-Fi multicast trilemma}: raw unacknowledged multicast exhibits 5\%--30\% packet loss, in-AP multicast-to-unicast (M2U) replication collapses beyond 12--15~UEs, and static or end-to-end application-layer forward error correction (AL-FEC) forces worst-room redundancy across clean zones.
-\emph{(ii)~Architecture \& Protocol:} We present a wired Software-Defined Networking (SDN) architecture over OpenFlow~1.3 switches and unmodified commodity off-the-shelf (COTS) non-SDN APs (\$0~AP replacement) using \texttt{DSCP~32}/\texttt{WMM~AC\_VI} prioritization, dual sender ingress (\texttt{Mode~0} black-box VNF and \texttt{Mode~1} cooperative Tx), maskable cumulative IPv4/IPv6 CIDR multicast addressing with transit-first \texttt{OFPGT\_ALL} egress rewrite, and dual-codec framing (\texttt{RS\_256} and \texttt{RaptorQ}) with \texttt{VBR-3} coalescing and zero-TCAM \texttt{Option~B} switching.
-\emph{(iii)~Guarded Control:} Lightweight 14~B event-triggered UDP telemetry with $O(1)$ sub-sampling ($K_{\mathrm{target}}=30$) and soft-state lease de-biasing drives a guarded conformal controller (\texttt{Wilks+Burst}, $T_{\mathrm{hold}}=4\text{~s}$, $T_{90\%}=8\text{~s}$) coupled to an $O(S L_{\max})$ multiple-choice knapsack Policy \texttt{CG-QC} guaranteeing a 20\% unicast airtime floor and upstream post-order CIDR tree pruning.
-\emph{(iv)~Validation:} Across a zero-calibration ($C_{\mathrm{cal}}=0$) multi-standard (802.11a/n/ac/ax) MIMO reclamation model, 6~IEEE/Topology-Zoo and 1{,}000~Monte Carlo wired graphs, full-stack NS-3.40 (\texttt{BOFUSS}, 3D \texttt{3GPP~TR~38.901}/\texttt{ITU-R~P.1238}) simulations, and a 3-experiment physical hardware demonstrator, the system cuts multicast delay by $29\times$, avoids $57.9\times$ head-end blow-up vs.\ per-AP VLANs at $A=64$, achieves $<2\text{~ms}$ hardware \texttt{FlowMod} latency, and maintains $\le 0.48\%$ failure at 80\% feedback sub-sampling.
+High-density IEEE~802.11 cells serving 10 to over 150 user equipments (UEs) per access point (AP) face a fundamental multicast trilemma: unacknowledged group frames suffer 5\%--30\% packet loss, in-AP multicast-to-unicast (M2U) translation collapses above 12--15~UEs, and static or end-to-end application-layer forward error correction (AL-FEC) forces clean cells to carry worst-room parity traffic. This paper presents Broadcast-over-Wi-Fi Software-Defined Networking (Bx-SDN), an in-network adaptive AL-FEC architecture spanning OpenFlow~1.3 distribution switches and unmodified commodity APs operating as standard Layer-2 bridges. Combining DSCP~32 to WMM~AC-VI prioritisation, dual ingress modes (black-box virtual network function [VNF] labelling and cooperative sender capping), maskable IPv4/IPv6 CIDR layer addressing, and dual-codec framing ($\mathrm{GF}(2^8)$ Reed--Solomon and RaptorQ) with fixed-symbol chunking, repair coalescing, and zero-TCAM real-time FEC selection, Bx-SDN tailors parity independently at every AP. Event-triggered 14~B UDP telemetry with $O(1)$ cohort sub-sampling ($K_{\mathrm{target}}=30$) and soft-state lease de-biasing drives a guarded conformal controller and multiple-choice knapsack allocator (Policy~CG-QC) that safeguards a 20\% unicast airtime floor alongside Make-Before-Break dyadic CIDR tree pruning. Evaluated across an analytical IEEE~802.11a/n/ac/ax MIMO model derived from observable protocol timings, 1{,}006 wired graphs, full-stack NS-3.40 simulations, and a 25-UE physical hardware testbed, Bx-SDN reduces multicast queuing delay $29\times$, avoids $57.9\times$ head-end replication relative to per-AP static VLANs at 64~APs, executes sub-millisecond OpenFlow barrier updates, maintains block failure $\le 0.48\%$ under 80\% feedback sub-sampling, and reclaims up to $406.7\text{ Mbps}$ of IEEE~802.11ax unicast goodput.
 \end{abstract}
 
 \begin{IEEEkeywords}
-Application-layer forward error correction (AL-FEC), Software-Defined Networking (SDN), IEEE~802.11 multicast, OpenFlow, conformal control, hardware testbed.
+Application-layer forward error correction (AL-FEC), IEEE 802.11 multicast, OpenFlow, Software-Defined Networking (SDN), wireless network optimisation.
 \end{IEEEkeywords}
 
 \section{Introduction}
 
-\subsection{High-Density Wi-Fi Multicast Motivation and the Wi-Fi Multicast Trilemma}
-\blueprintbox{\textbf{Target Budget:} 0.55~pp. \textbf{Included:} High-density use cases (10--150+ UEs/AP: lecture halls, stadiums, hospitals, warehouses, VR labs); explicit 1--3~UE unicast/M2U caveat; formal statement of the Wi-Fi Multicast Trilemma. \textbf{Pared Down:} Exhaustive historical Wi-Fi broadcast survey moved to Section~II.}
+\subsection{Background, High-Density Multicast Demand, and the Wi-Fi Multicast Trilemma}
 
-Ubiquitous wireless multicast is foundational to dense enterprise and public venues---including university lecture halls, stadiums, hospital telemetry wards, automated warehouses, and multi-user virtual reality (VR) laboratories---where a single access point (AP) serves 10 to 150+ user equipments (UEs) simultaneously~\cite{ref_80211_2020,ref_80211aa}. While small groups of 1--3~UEs per AP are efficiently served via standard unicast or RFC~6085 multicast-to-unicast (M2U) conversion~\cite{ref_rfc6085}, scaling multicast to dense AP populations exposes a fundamental \emph{Wi-Fi Multicast Trilemma}:
+Software-Defined Networking (SDN) decouples packet forwarding from distributed routing control by centralising forwarding intelligence within a logically unified controller~\cite{ref_onf_ts025,ref_islam_sdn_mcast}. Equipped with global topological and traffic-utilisation visibility, the controller can adjust network behaviour dynamically across wired distribution fabrics in response to real-time demand shifts~\cite{ref_robinson_thesis}. Meanwhile, global IP traffic reached 544~EB/month in 2024---including 164~EB/month of mobile traffic, of which 74\% is video---and is forecast to reach 1{,}141~EB/month by 2030 at a 17\% mobile compound annual growth rate~\cite{ref_ericsson_2025}. Live content constitutes an expanding share of this load, accounting for 21\% of the record 8.9~billion BBC iPlayer streams recorded in 2024--2025 as broadcasters accelerate the migration from terrestrial RF multiplexes toward IP-based distribution~\cite{ref_robinson_thesis,ref_bbc_2025}.
+
+Alongside live media, dense one-to-many UDP multicast underpins an increasingly diverse class of ubiquitous enterprise and industrial workloads, including smart-warehouse digital-twin state synchronisation, V2X roadside LiDAR and safety beacons, multi-user AR/VR training laboratories, clinical telemetry, and edge artificial-intelligence model carousels~\cite{ref_robinson_thesis,ref_vella_zammit}. In auditoriums, lecture halls, and automated facilities, a single IEEE~802.11 access point (AP) routinely serves 10 to over 150 concurrent user equipments (UEs)~\cite{ref_80211_2020,ref_amuse}. While sparse cells hosting one to three UEs can rely on ordinary unicast or RFC~6085 multicast-to-unicast (M2U) conversion~\cite{ref_rfc6085}, dense multi-room deployments encounter a fundamental \emph{Wi-Fi Multicast Trilemma}:
 \begin{enumerate}
-    \item \emph{Raw Unacknowledged Multicast Loss:} Standard IEEE~802.11 group-addressed frames lack MAC-layer acknowledgments, retransmissions, and block-ACK (BA) adaptation, incurring 5\%--30\% packet loss under overlapping basic service set (OBSS) contention and fading~\cite{ref_80211_2020}.
-    \item \emph{In-AP M2U Airtime Collapse:} Converting one multicast stream into $U$ unicast frames inflates channel occupancy linearly in $U$, saturating AP queues and collapsing aggregate throughput beyond 12--15~UEs/AP~\cite{ref_rfc6085,ref_m2u_limit}.
-    \item \emph{Static / End-to-End AL-FEC Over-Provisioning:} Conventional end-to-end application-layer forward error correction (AL-FEC)~\cite{ref_rfc6681,ref_smarttx_n2,ref_safec_n3} broadcasts worst-room parity across all APs, wasting wired core bandwidth and polluting clean wireless cells with unnecessary parity airtime.
+    \item \emph{Severe Unacknowledged Erasure:} Because IEEE~802.11 group-addressed frames omit MAC-layer acknowledgements and automatic repeat-request (ARQ) retries~\cite{ref_80211_2020}, overlapping basic service set (OBSS) contention, multipath fading, and hidden terminals routinely induce 5\%--30\% packet loss~\cite{ref_robinson_thesis}.
+    \item \emph{In-AP M2U Airtime Collapse:} Replicating each multicast datagram into individual unicast MPDUs causes airtime consumption to grow linearly with audience size, exhausting channel capacity and starving co-hosted TCP traffic once cohorts exceed 12--15~UEs per AP~\cite{ref_rfc6085,ref_daldoul_m2u}.
+    \item \emph{Worst-Room Parity Waste Under Static or End-to-End AL-FEC:} Application-layer forward error correction (AL-FEC) eliminates MAC-layer retries, yet both static head-end redundancy~\cite{ref_robinson_thesis} and sender-adaptive end-to-end schemes~\cite{ref_rfc6681,ref_safec_n3} must transmit the parity level dictated by the single most impaired AP across the entire Layer-2 broadcast domain. Clean cells therefore waste 20\%--35\% of wireless airtime decoding redundant repair traffic, starving co-located unicast streams.
 \end{enumerate}
+Consequently, campus and enterprise network operators lack a scalable, standards-compliant mechanism to deliver reliable dense Wi-Fi multicast across existing access infrastructure.
 
-\subsection{Four Practical Deployment Pillars and Real-World Rationale}
-\blueprintbox{\textbf{Target Budget:} 0.45~pp. \textbf{Included:} Four practical deployment pillars (\$0 AP replacement + \texttt{DSCP~32}/\texttt{WMM~AC\_VI}; 16--20 rule IPv4 CIDR switches; \texttt{Mode~0} VNF vs.\ \texttt{Mode~1} Tx; zero-outage \texttt{CG-QC} floor + $<0.1\%$ 14~B UDP feedback). \textbf{Pared Down:} Detailed vendor switch CLI examples omitted.}
+\subsection{Practical Brownfield Deployment Rationale and Four Architectural Pillars}
 
-Resolving this trilemma in operational campuses requires respecting strict brownfield constraints:
+Field measurements conducted on live wireless broadcast testbeds demonstrate that packet erasure varies starkly both spatially across neighbouring APs and temporally as interference or user mobility fluctuates~\cite{ref_robinson_thesis}. Replacing deployed commercial off-the-shelf (COTS) AP fleets or installing custom client drivers solely to mitigate groupcast loss is rarely economically or operationally viable. To resolve the Wi-Fi multicast trilemma across brownfield networks, this paper introduces Broadcast-over-Wi-Fi Software-Defined Networking (Bx-SDN), an in-network adaptive AL-FEC framework built upon four complementary architectural pillars:
 \begin{itemize}
-    \item \emph{Pillar~1 (\$0 AP Replacement):} Commodity off-the-shelf (COTS) APs operate as unmodified L2 bridges without custom firmware, leveraging standard \texttt{DSCP~32} to \texttt{WMM~AC\_VI} prioritization~\cite{ref_wmm_acvi}.
-    \item \emph{Pillar~2 (Commodity OpenFlow~1.3 TCAM):} Upstream parity pruning compiles to standard IPv4/IPv6 CIDR prefixes requiring only $\sim$16--20 TCAM rules per switch~\cite{ref_onf_ts025}.
-    \item \emph{Pillar~3 (Dual-Mode Sender Support):} Both closed-source black-box media servers (\texttt{Mode~0} via an in-network virtual network function [VNF] labeller) and FEC-aware senders (\texttt{Mode~1}) are natively supported.
-    \item \emph{Pillar~4 (Zero-Outage Guarded Control):} Policy \texttt{CG-QC} enforces a hard unicast service floor while event-triggered 14~B UDP feedback consumes $<0.1\%$ airtime.
+    \item \emph{Unmodified COTS AP Bridging and WMM~AC-VI Scheduling:} Every AP operates unaltered as a standard Layer-2 bridge with M2U disabled. Marking multicast traffic with DSCP~32 engages Wi-Fi Multimedia Video Access Category (WMM~AC-VI) scheduling~\cite{ref_wmm_acvi}, preventing best-effort TCP queue contention and reducing multicast queuing delay by $29\times$.
+    \item \emph{Line-Rate OpenFlow~1.3 Hardware Layer Pruning:} Rather than modifying wireless MAC firmware, Bx-SDN shifts spatial parity control into programmable OpenFlow~1.3 distribution switches~\cite{ref_onf_ts025}. Contiguous source-address prefix matching in IPv4 or IPv6 trims surplus repair layers upstream of clean APs using only $\sim$16--20 core ternary content-addressable memory (TCAM) rules under logarithmic layer spacing.
+    \item \emph{Dual Closed-Source and Cooperative Ingress Support:} To accommodate both black-box commercial streaming appliances and cooperative encoders, Bx-SDN supports VNF-labelled ingress (a network function stamping cumulative layer headers without altering the upstream application) alongside cooperative sender ingress (an SDN-capped source adapting root parity emission directly).
+    \item \emph{Congestion-Guarded Conformal Control and Ultra-Light Telemetry:} Rather than flooding the control plane with per-packet reports, UEs emit event-triggered 14~B UDP heartbeats at $15\text{~s}$ intervals ($<0.1\%$ airtime) under $O(1)$ cohort sub-sampling. Driven by finite-sample conformal burst calibration, a multiple-choice knapsack allocator (Policy~CG-QC) enforces a strict 20\% unicast service floor so aggressive parity adaptation never starves interactive unicast applications.
 \end{itemize}
 
-\subsection{Summary of Contributions and Paper Organization}
-\blueprintbox{\textbf{Target Budget:} 0.50~pp. (plus two-column Master Triage Table). \textbf{Included:} 4-bullet core contributions; paper roadmap; Master Page-Budget \& Content-Triage Blueprint Table (14.00~pp.\ main + $\sim$6.0~pp.\ supplement). \textbf{Pared Down:} All v1 stepping-stone models, arbitrary ``Static 40\%'' baseline, \texttt{ERED-FEC}, \texttt{MuDRA}, and open-loop ECDF panels (except one comparison sub-panel).}
+\subsection{Summary of Contributions and Paper Organisation}
 
-Our four core contributions are summarized as follows:
+Extending the early proof-of-concept prototype in~\cite{ref_robinson_thesis}, this paper makes four concrete scientific contributions:
 \begin{enumerate}
-    \item \emph{In-Network Dual-Mode Architecture \& Wire Protocol:} We design maskable cumulative CIDR multicast addressing with transit-first \texttt{OFPGT\_ALL} egress rewriting, dual-codec framing (\texttt{RS\_256} and \texttt{RaptorQ}), \texttt{VBR-3} coalescing, and zero-TCAM \texttt{Option~B} switching (Theorem~1).
-    \item \emph{Guarded Conformal Control \& Policy \texttt{CG-QC}:} We introduce 14~B $O(1)$ sub-sampled telemetry with soft-state lease de-biasing, \texttt{Wilks+Burst} guarded conformal adaptation, $O(S L_{\max})$ knapsack unicast floor enforcement (Theorem~2), and post-order dyadic CIDR tree compilation (Theorem~3, Algorithm~1).
-    \item \emph{Zero-Calibration Multi-Standard Airtime/MIMO Model:} We derive an analytical $C_{\mathrm{cal}}=0$ CTMC and Markov renewal-reward model capturing 802.11a/n/ac/ax per-UE dynamic MIMO reclamation and strict baseline dominance (Theorem~4).
-    \item \emph{Multi-Scale Validation:} We validate across 6~Topology-Zoo/IEEE and 1{,}000~Monte Carlo graphs, NS-3.40 (\texttt{BOFUSS}, 3D \texttt{3GPP~TR~38.901}/\texttt{ITU-R~P.1238}), and a 3-experiment physical hardware SDN/COTS-AP demonstrator.
+    \item \emph{Dual-Ingress Protocol and Packetised Dual-Codec Engine:} Bx-SDN introduces maskable IPv4/IPv6 CIDR layer addressing featuring transit-first \texttt{OFPGT\_ALL} isolation and optional egress address rewriting for legacy sockets. Paired with decoupled FECFRAME framing, the engine unifies $\mathrm{GF}(2^8)$ Reed--Solomon and RaptorQ with fixed-symbol chunking, repair coalescing, and zero-TCAM real-time FEC selection (Theorem~\ref{thm:codec_sizing}).
+    \item \emph{Guarded Conformal Control and Dyadic CIDR Compilation:} Event-triggered 14~B/40~B UDP feedback with $O(1)$ cohort sub-sampling ($K_{\mathrm{target}}=30$) and soft-state lease de-biasing drives Wilks order-statistic burst calibration and $O(S L_{\max})$ Policy~CG-QC admission control (Theorem~\ref{thm:cgqc_conformal}), coupled with a Make-Before-Break dyadic prefix compiler (Algorithm~\ref{alg:cidr_compiler}, Theorem~\ref{thm:sdn_pruning_cidr}).
+    \item \emph{Observable-Timing Multi-Standard IEEE~802.11 MIMO Model:} A complete analytical wireless airtime and spatial-multiplexing model is formulated strictly from observable IEEE~802.11 PHY/MAC timings, proving strict Pareto exteriority beyond static and legacy protocol families alongside $O(1)$-UE controller complexity (Theorem~\ref{thm:airtime_mimo_dominance}).
+    \item \emph{Three-Tier Multi-Scale Evaluation:} Bx-SDN is validated across numerical benchmarks over 6~canonical IEEE/Topology-Zoo graphs and 1{,}000~Monte Carlo topologies, full-stack NS-3.40 discrete-event simulations integrating BOFUSS OpenFlow~1.3 switches and 3D 3GPP~TR~38.901/ITU-R~P.1238 propagation, and a physical 25-UE OpenFlow~1.3 and COTS Wi-Fi hardware testbed.
 \end{enumerate}
 
-The remainder of this paper follows the structured triage roadmap summarized in the Master Page-Budget \& Content-Triage Blueprint below: Section~II positions related work; Section~III details architecture and dual-codec framing; Section~IV presents telemetry, guarded control, and CIDR pruning; Section~V derives the zero-calibration airtime/MIMO model; Section~VI provides analytical/numerical benchmarks; Section~VII presents NS-3.40 and physical hardware results; and Section~VIII addresses deployment resilience and concludes.
+The remainder of this paper is structured as follows. Section~II positions Bx-SDN relative to link-layer, application-layer, and SDN WLAN multicast literature and quantifies legacy IEEE~802.1Q VLAN limitations. Section~III details the end-to-end architecture, maskable wire protocol, and dual-codec framing engine. Section~IV develops event-triggered telemetry, guarded conformal control, and upstream CIDR compilation. Section~V derives the analytical IEEE~802.11 MIMO reclamation model. Section~VI presents analytical and numerical evaluations, followed by full-stack NS-3.40 and physical 25-UE hardware demonstrator results in Section~VII. Finally, Section~VIII addresses operational resilience and concludes the paper.
 
-% Unnumbered Master Triage Table so Table I..IV align exactly with the 4 paper tables
-\begin{table*}[t]
+\section{Related Work and Architectural Positioning}
+
+Having established the high-density Wi-Fi multicast trilemma and the brownfield rationale behind Bx-SDN in Section~I, existing recovery mechanisms across the link, transport, application, and SDN control layers are examined below to clarify the architectural boundary enforced in this work.
+
+\subsection{IEEE~802.11 Multicast and Link/Transport-Layer Recovery}
+
+As documented in Vella and Zammit's comprehensive survey~\cite{ref_vella_zammit}, legacy IEEE~802.11 multicast operates open-loop without link-layer acknowledgements or retransmissions~\cite{ref_80211_2020}, leaving receivers exposed to contention and channel erasures. To restore reliability over wireless hops, RFC~6085 M2U~\cite{ref_rfc6085} intercepts group-addressed frames inside the AP and re-transmits them sequentially as individual unicast MPDUs. However, Daldoul \emph{et~al.}~\cite{ref_daldoul_m2u} demonstrated that per-STA replication inflates airtime linearly with group size, inducing buffer overflow and channel collapse once cohorts exceed roughly 12--15~UEs. The IEEE~802.11aa amendment~\cite{ref_80211aa} standardises Groupcast with Retries (GCR) via Unsolicited Retries (GCR-UR) and Block-ACK polling (GCR-BA); nevertheless, GCR-UR multiplies transmission airtime blindly without cross-packet erasure coding, GCR-BA incurs $O(U)$ polling overhead that saturates dense cells, and neither mode is widely exposed on unmodified COTS APs. At the transport layer, NACK-Oriented Reliable Multicast (NORM, RFC~5740)~\cite{ref_rfc5740} and hybrid unicast NACK-ARQ~\cite{ref_etsi_ret} schedule reactive tail repairs using backoff suppression timers, which inflate end-to-end recovery latency and collapse toward unicast saturation as audience size grows.
+
+\subsection{Application-Layer FEC, Dense Feedback, and End-to-End Adaptation}
+
+Operating transparently above the MAC layer, the IETF FECFRAME framework (RFC~6363/6681)~\cite{ref_rfc6681,ref_rfc6363} decouples erasure protection from wireless drivers by grouping packets into protection windows and appending systematic $\mathrm{GF}(2^8)$ Reed--Solomon (RS-256, RFC~5510/6865)~\cite{ref_rfc5510,ref_rfc6865} or rateless RaptorQ (RFC~6330)~\cite{ref_rfc6330} repair symbols, whose near-optimal erasure performance in wireless multicast was established by Bouras \emph{et~al.}~\cite{ref_bouras}. To scale receiver feedback in large crowds without packet implosion, Gupta \emph{et~al.} introduced lightweight cluster reporting in AMuSe~\cite{ref_amuse} and multicast rate control in MuDRA~\cite{ref_mudra}. Similarly, staggered adaptive FEC (SAFEC)~\cite{ref_safec_n3} and sender-adaptive end-to-end AL-FEC adjust coding overhead dynamically according to client loss reports. Crucially, however, when such schemes run over standard RFC~4541 IGMP-snooping Layer-2 switches~\cite{ref_rfc4541}, every switch floods the single highest-redundancy stream to all downstream APs uniformly. Consequently, low-loss rooms are forced to absorb the worst AP's parity burden.
+
+\subsection{SDN Multicast Control and Limitations of Legacy IEEE~802.1Q VLANs}
+
+\begin{table*}[!t]
 \centering
+\caption{Comparison of Legacy Non-SDN, IEEE~802.1Q VLAN, and Bx-SDN Multicast Architectures}
+\label{tab:vlan_comparison}
 \scriptsize
-\setlength{\tabcolsep}{3.5pt}
-\textbf{Master Page-Budget \& Content-Triage Blueprint (14.00~pp.\ Main Paper + $\sim$6.0~pp.\ Online Supplement)}\\[3pt]
-\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.18\textwidth}>{\raggedright\arraybackslash}p{0.06\textwidth}>{\raggedright\arraybackslash}p{0.27\textwidth}>{\raggedright\arraybackslash}p{0.21\textwidth}>{\raggedright\arraybackslash}p{0.20\textwidth}@{}}
+\setlength{\tabcolsep}{2.4pt}
+\renewcommand{\arraystretch}{1.04}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.15\textwidth} >{\centering\arraybackslash}p{0.075\textwidth} >{\centering\arraybackslash}p{0.075\textwidth} >{\centering\arraybackslash}p{0.08\textwidth} >{\centering\arraybackslash}p{0.185\textwidth} >{\centering\arraybackslash}p{0.10\textwidth} >{\centering\arraybackslash}p{0.095\textwidth} >{\centering\arraybackslash}p{0.115\textwidth}@{}}
 \toprule
-\textbf{Section / Scope} & \textbf{Budget} & \textbf{Core Content Included (4 Theorems, 1 Alg., 11 Figs, 4 Tables)} & \textbf{Pared Down / Cut Completely} & \textbf{Deferred to Online Supp.} \\
+\textbf{Architecture} & \textbf{Spatial Tailoring} & \textbf{Temporal} & \textbf{Core Scaling} & \textbf{Switch State (TCAM vs.\ VLAN/STP)} & \textbf{Reconfig.\ Speed} & \textbf{Black-Box VNF} & \textbf{L2 Roaming} \\
 \midrule
-\textbf{I.} Introduction & 1.50~pp. & Trilemma (10--150+ UEs; 1--3~UE caveat), 4~pillars, 4~contributions, roadmap, Triage Table & v1 stepping-stone model/results; generic Wi-Fi survey & --- \\
-\textbf{II.} Related Work & 1.00~pp. & M2U, 802.11aa, NORM, RFC~5510/6330/6681, \texttt{N2}/\texttt{N2+}, \texttt{N3}, \textbf{Table~I} (VLANs \texttt{N5a/b} vs.\ SDN) & \texttt{ERED-FEC}, \texttt{MuDRA}; Journal~2 Edge \texttt{SDN-AP} PHY MCS & --- \\
-\textbf{III.} Architecture \& Framing & 1.50~pp. & \textbf{Fig.~1} (Arch.), \textbf{Fig.~2} (Header/CIDR/Rewrite), \textbf{Theorem~1} (RS/RQ, \texttt{VBR-3}, Opt.~B) & \texttt{LDPC}/\texttt{XOR\_2D} curves (dismissed in 2~sentences via $K<500$ / $2\times 2$ sets) & \textbf{App.~S-A}: Full proof of Theorem~1 \\
-\textbf{IV.} Telemetry, Control \& CIDR & 1.75~pp. & 14~B/40~B ET-UDP, $K_{\mathrm{target}}=30$, Lease De-Biasing, \textbf{Theorem~2}, \textbf{Theorem~3}, \textbf{Alg.~1} & Naive open-loop ECDF (except 1~sub-panel); raw IGMPv3/MLD state tables & \textbf{App.~S-B, S-C}: Full proofs of Theorems~2 \&~3 \\
-\textbf{V.} Zero-Cal Airtime/MIMO & 1.00~pp. & CTMC (\texttt{Lemma~2}), \texttt{AC\_VI}, $C_{\mathrm{cal}}=0$, \textbf{Theorem~4} (MIMO, \texttt{N1*}--\texttt{N7a/b} dominance) & Repetitive per-standard algebra; verbose \texttt{3GPP}/\texttt{ITU-R} path equations & \textbf{App.~S-D}: Full proof of Theorem~4 \\
-\textbf{VI.} Numerical Evaluation & 1.75~pp. & \textbf{Table~II} (Archetypes), \textbf{Fig.~3} (Phase/\texttt{VBR-3}/Opt.~B), \textbf{Fig.~4} (MIMO/Pareto), \textbf{Fig.~5} (6~Topologies + 1k~MC) & Arbitrary ``Static 40\%'' (replaced by \texttt{Oracle Static x*\%} \& \texttt{x\_eq\%}) & \textbf{App.~S-E}: Secondary codec/topology sweeps \\
-\textbf{VII.} NS-3.40 \& Hardware & 3.75~pp. & \textbf{Table~III}, \textbf{Figs.~6--9} (NS-3 \texttt{Exp~1,3,4,5,6a,7}); \textbf{Figs.~10--11}, \textbf{Table~IV} (Hardware \texttt{H1--H3}, 1.25~pp.) & Redundant NS-3 milestone plots; secondary \texttt{CG-QC} slider curves & \textbf{App.~S-E}: Full \texttt{CG-QC} sensitivity tables \\
-\textbf{VIII.} Resilience \& Conclusion & 0.75~pp. & \texttt{PSM}/\texttt{DTIM=1}, \texttt{hard\_timeout=0}, ``Liar UE'' $\gamma$-quantile/DoS floor, Journal~2 scope & Extended future-work speculation & --- \\
-\textbf{References} & 1.00~pp. & $\sim$38~curated IEEE references (RFCs, 802.11, 3GPP, ITU, Topology Zoo, SDN, Conformal) & Uncited / redundant workshop drafts & --- \\
-\midrule
-\textbf{Total Main Paper} & \textbf{14.00~pp.} & \textbf{Compressed from 50+ raw pages (25~p.\ math + 21~figs + 15~baselines)} & \textbf{Zero redundant figures or stepping-stone baselines} & \textbf{Online Supp.\ $\sim$6.0~pp.} \\
+Oracle Static FEC & No (worst AP) & Static ($r^{\star}$) & $O(1)$ flood & 1 STP / 1 VLAN & Static & Yes & Preserved \\
+Sender-Adaptive FEC & No ($\max_j$) & Yes (global) & $O(1)$ IGMP & RFC~4541 IGMP snooping & Tx-local & No (cooperative) & Preserved \\
+Per-Layer VLANs & Yes & Yes & $O(1)$ pruned & $S(1{+}L_{\max})$ VIDs (exhausts) & Slow ($\sim$2.0~s) & Yes & Broken (PVID) \\
+Per-AP Static VLANs & Yes & Yes & $\Theta(A)$ scale & $A$ VLANs ($57.9\times$ @ $A{=}64$) & Tx-local & No (per-AP) & Broken (L2) \\
+In-AP M2U & Per-STA ARQ & MAC retry & $O(1)$ wired & 1 L2 domain ($>$15~UE fail) & AP-local & Yes (mod.\ AP) & AP-coupled \\
+\textbf{Bx-SDN (Proposed)} & \textbf{Yes (per-AP)} & \textbf{Yes (CG-QC)} & \textbf{$O(1)$ pruned} & \textbf{$O(\log L_{\max})$ TCAM (16--20)} & \textbf{$<$1~ms FlowMod} & \textbf{Yes (VNF / Cooperative)} & \textbf{Preserved (1 subnet)} \\
 \bottomrule
 \end{tabular}
 \end{table*}
 
-\section{Related Work and Architectural Positioning}
+Programmable SDN multicast enables fine-grained branch pruning inside wired backbones~\cite{ref_islam_sdn_mcast}. Shen~\cite{ref_shen} and Xue \emph{et~al.}~\cite{ref_xue} constructed TCAM-constrained OpenFlow multicast trees for Scalable Video Coding (SVC), Erfanian \emph{et~al.}~\cite{ref_oscar} placed virtualised media transcoders across SDN distribution graphs in OSCAR, and Navarre \emph{et~al.}~\cite{ref_navarre} embedded adaptive erasure coding within IPv6 Segment Routing (SRv6) tunnels. Within enterprise WLANs, Coronado \emph{et~al.}~\cite{ref_coronado_tnsm18,ref_coronado_mob18} (SM-SDN@Play), Noh \emph{et~al.}~\cite{ref_noh}, and Geithner \emph{et~al.}~\cite{ref_dewrim} (DEWRiM) coupled SDN controllers with custom programmable APs to perform dynamic multicast link-rate adaptation or multipath coding. Unlike those SDN-AP frameworks, Bx-SDN enforces a clear architectural boundary in which commodity APs remain untouched as Layer-2 bridges operating at a fixed multicast PHY rate; joint cross-layer multicast PHY MCS and spatial-stream adaptation on programmable SDN-capable APs remains an avenue for future investigation.
 
-\subsection{IEEE~802.11 Multicast and MAC/Transport Recovery}
-\blueprintbox{\textbf{Target Budget:} 0.25~pp. \textbf{Included:} \texttt{RFC~6085} M2U, \texttt{IEEE~802.11aa} \texttt{GCR-UR}/\texttt{GCR-BA}, \texttt{RFC~5740} NORM, Hybrid Unicast NACK. \textbf{Pared Down:} Legacy ATM/DVB multicast.}
+A natural question is whether spatial layer pruning could instead be realised over legacy IEEE~802.1Q VLAN switches~\cite{ref_8021q_vlan} without OpenFlow. Table~\ref{tab:vlan_comparison} contrasts legacy non-SDN schemes, IEEE~802.1Q VLAN alternatives, and Bx-SDN across eight operational criteria. Assigning one VLAN per parity layer (\emph{Per-Layer VLANs}) exhausts enterprise Per-VLAN Spanning Tree (PVST+) budgets once $S(1+L_{\max}) > 256$, reacts slowly ($\sim$2.0~s via management-plane trunk updates), and breaks single native Port VLAN ID (PVID) symmetry on untagged AP links. Conversely, assigning one dedicated VLAN per AP (\emph{Per-AP Static VLANs}) forces the head-end sender to encode and inject $A$ separate per-AP streams---causing $\Theta(A)$ core traffic inflation ($57.9\times$ at $A=64$~APs)---while fragmenting the Layer-2 IP subnet, severing seamless roaming, and precluding black-box VNF operation. Bx-SDN resolves every one of these bottlenecks within a single unified Layer-2 subnet, motivating the wire protocol and framing architecture developed in Section~III.
 
-Link-layer proposals mitigate wireless multicast loss via packet replication or MAC feedback. RFC~6085 M2U~\cite{ref_rfc6085} converts group frames into unicast transmissions at the AP, guaranteeing MAC ARQ recovery but collapsing airtime beyond 12--15~UEs~\cite{ref_m2u_limit}. IEEE~802.11aa introduces Groupcast with Retries (\texttt{GCR-UR} unsolicited retries and \texttt{GCR-BA} block-ACK)~\cite{ref_80211aa}, yet neither is widely deployed across legacy unmodified COTS APs. At the transport layer, NACK-Oriented Reliable Multicast (NORM, RFC~5740)~\cite{ref_rfc5740} and Hybrid Unicast NACK schemes~\cite{ref_hyb_nack_n6} suffer from feedback implosion or per-UE unicast tail bursts as group size scales.
+\section{Bx-SDN Architecture, Wire Protocol, and Packetised Dual-Codec Framing}
 
-\subsection{Application-Layer FEC and Adaptive Multicast}
-\blueprintbox{\textbf{Target Budget:} 0.30~pp. \textbf{Included:} Systematic \texttt{RS\_256} (\texttt{RFC~5510}) vs.\ \texttt{RaptorQ} (\texttt{RFC~6330}), \texttt{RFC~6681} FECFRAME, end-to-end \texttt{N2}/\texttt{N2+} Smart-Tx, \texttt{N3} SAFEC worst-UE flaw. \textbf{Pared Down:} \texttt{ERED-FEC} and \texttt{MuDRA} cut completely.}
+To transition from the architectural rationale of Section~II to a deployable specification, this section details how packets traverse the wired OpenFlow~1.3 fabric and unmodified COTS APs, how maskable Layer-3/4 headers isolate individual repair layers without deep-packet inspection, and how the dual-codec framing engine adapts efficiently to heterogeneous UDP payloads.
 
-AL-FEC standards including Reed--Solomon over $\mathrm{GF}(2^8)$ (\texttt{RS\_256}, RFC~5510~\cite{ref_rfc5510}) and rateless RaptorQ (RFC~6330~\cite{ref_rfc6330}) operate within FECFRAME (RFC~6681~\cite{ref_rfc6681}) to recover erasures without per-packet ARQ. Adaptive end-to-end schemes such as \texttt{N2}/\texttt{N2+} Smart-Tx~\cite{ref_smarttx_n2} and \texttt{N3} SAFEC~\cite{ref_safec_n3} adjust parity dynamically at the sender; however, lacking in-network SDN spatial pruning, they enforce the worst-case AP's redundancy across the entire distribution tree, penalizing clean wireless rooms.
+\subsection{End-to-End Wired-SDN and Dual-Ingress Graph Model}
 
-\subsection{SDN Multicast and Why Legacy Managed-L2 / IEEE~802.1Q VLANs Fail}
-\blueprintbox{\textbf{Target Budget:} 0.45~pp. \textbf{Included:} \textbf{Table~I} (\texttt{\textbackslash label\{tab:vlan\_comparison\}}) contrasting \texttt{N5a}, \texttt{N5b}, and Proposed Wired-SDN; explicit firewalling of Edge \texttt{SDN-AP} dynamic PHY MCS to Journal~2. \textbf{Pared Down:} Detailed Spanning-Tree convergence traces.}
+Consider a multi-room enterprise campus hosting a dense live stream: a shielded corridor served by AP~1 experiences only sporadic $2\%$ packet loss (requiring at most $2$ FEC layers), whereas an auditorium served by AP~2 suffers $18\%$ OBSS burst erasure (requiring $8$ FEC layers). Fig.~\ref{fig:arch} illustrates how Bx-SDN delivers both rooms exactly the protection they require over a shared distribution tree. A head-end multicast source injects systematic data alongside cumulative FEC repair layers into a wired OpenFlow~1.3 switch hierarchy $\mathcal{G} = (\mathcal{V}, \mathcal{E})$, where edges $e \in \mathcal{E}$ carry link capacities $\{B_e\}_{e\in\mathcal{E}}$. Downstream unmodified COTS APs $\mathcal{A} = \{1,\dots,A\}$ attach via edge switch ports $(v_{\mathrm{eg}}(j), p_{\mathrm{eg}}(j))$ with M2U disabled and multicast transmitted at a fixed groupcast PHY mode $\mathrm{MCS}_{\mathrm{mc},j}$. Along the wired tree, each intermediate OpenFlow switch forwards all systematic packets intact while filtering repair layers above each child branch's required parity threshold.
 
-Managed L2 networks attempt spatial isolation using IEEE~802.1Q VLANs~\cite{ref_8021q_vlan}, either per parity layer (\texttt{N5a}) or per AP (\texttt{N5b}). As quantified in Table~\ref{tab:vlan_comparison}, \texttt{N5a} causes PVST+/VID exhaustion scaling as $S(1+L_{\max})$ with $\sim$2.0~s SNMP/MVRP reconfiguration lag, while \texttt{N5b} induces $O(A)$ head-end replication blow-up ($57.9\times$ at $A=64$~APs), breaks L2 roaming, and cannot accommodate black-box \texttt{Mode~0} senders. Edge SDN-AP architectures (\texttt{N7a/b})~\cite{ref_edgesdn_n7} require custom AP firmware and are cleanly firewalled: joint dynamic multicast PHY MCS adaptation on SDN-capable APs is reserved for Journal~2.
-
-\begin{table}[t]
+\begin{figure*}[!t]
 \centering
-\scriptsize
-\setlength{\tabcolsep}{3.2pt}
-\caption{Comparison of Legacy Managed-L2 / VLAN Multicast vs.\ Proposed Wired-SDN Architecture}
-\label{tab:vlan_comparison}
-\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.21\columnwidth}>{\raggedright\arraybackslash}p{0.22\columnwidth}>{\raggedright\arraybackslash}p{0.22\columnwidth}>{\raggedright\arraybackslash}p{0.22\columnwidth}@{}}
-\toprule
-\textbf{Metric / Property} & \textbf{Per-Layer VLAN (\texttt{N5a})} & \textbf{Per-AP VLAN (\texttt{N5b})} & \textbf{Proposed Wired-SDN} \\
-\midrule
-Core / Head-End Scaling & $O(S(1{+}L_{\max}))$ VIDs; PVST+ exhaust & $O(A)$ blow-up ($57.9\times$ at $A{=}64$) & \textbf{$O(1)$ core}; cumulative CIDR tree \\
-Control-Plane Lag & $\sim$2.0~s SNMP/MVRP & $\sim$2.0~s per-AP trunk churn & \textbf{$<1$~ms} OpenFlow~1.3 \texttt{FlowMod} \\
-L2/L3 UE Roaming & Broken across layer VLANs & Broken across AP VLANs & \textbf{Seamless} single-subnet bridge \\
-Black-Box \texttt{Mode~0} & Unsupported & Unsupported & \textbf{Native} via VNF labeller \\
-AP Replacement Cost & Managed L2 trunking & Per-AP VLAN config & \textbf{\$0} (unmodified COTS AP) \\
-\bottomrule
-\end{tabular}
-\end{table}
-
-\section{System Architecture, Wire Protocol, and Dual-Codec Framing}
-
-\subsection{End-to-End Wired-SDN and Unmodified COTS AP Architecture}
-\blueprintbox{\textbf{Target Budget:} 0.45~pp. \textbf{Included:} \textbf{Fig.~1} (\texttt{\textbackslash label\{fig:arch\}}) end-to-end system architecture (\texttt{Mode~0} VNF / \texttt{Mode~1} Tx $\to$ OpenFlow~1.3 wired mesh $\to$ unmodified COTS non-SDN APs $\to$ UEs $\to$ in-band telemetry \& controller). \textbf{Pared Down:} Low-level switch port state machines.}
-
-Fig.~\ref{fig:arch} illustrates the end-to-end architecture. An incoming multicast stream enters either directly from a cooperative encoder (\texttt{Mode~1}) or from a legacy black-box sender intercepted by an in-network VNF labeller (\texttt{Mode~0}). The wired distribution fabric comprises commodity OpenFlow~1.3 switches~\cite{ref_onf_ts025} connected to unmodified COTS non-SDN APs configured strictly as transparent L2 bridges with \texttt{DSCP~32} mapped to \texttt{WMM~AC\_VI}~\cite{ref_wmm_acvi}. Wireless UEs decode systematic blocks and return lightweight UDP telemetry in-band to the SDN controller.
-
-\begin{figure}[t]
-\figplaceholder{3.2cm}{Fig.~1: End-to-End Wired-SDN and Unmodified COTS AP Architecture}{%
-\textbf{Placeholder Spec (\texttt{\textbackslash label\{fig:arch\}}):} Block diagram showing: (Left) \texttt{Mode~0} Black-Box Tx $\to$ VNF Labeller and \texttt{Mode~1} Cooperative Tx; (Center) OpenFlow~1.3 Wired Mesh with \texttt{OFPGT\_ALL} group tables and CIDR pruning; (Right) Unmodified COTS Non-SDN APs (L2 bridge, \texttt{DSCP~32}/\texttt{WMM~AC\_VI}) serving 10--150+ Wireless UEs; (Top/Bottom Loop) In-band 14~B/40~B ET-UDP telemetry to SDN Controller + Policy \texttt{CG-QC} engine.}
-\caption{End-to-end wired-SDN and unmodified COTS AP architecture supporting dual sender modes (\texttt{Mode~0} VNF and \texttt{Mode~1} cooperative Tx).}
+\includegraphics[width=\textwidth]{figures/fig_j1_1_system_architecture.pdf}
+\caption{End-to-end Bx-SDN architecture integrating dual ingress (VNF-labelled and cooperative sender ingress), OpenFlow~1.3 CIDR layer pruning, unmodified COTS AP bridging with DSCP~32/WMM~AC-VI delivery, and event-triggered 14~B/40~B telemetry driving Policy~CG-QC.}
 \label{fig:arch}
-\end{figure}
+\end{figure*}
 
-\subsection{Maskable Cumulative Addressing, Egress Transparency, and Reordering Immunity}
-\blueprintbox{\textbf{Target Budget:} 0.50~pp. \textbf{Included:} \textbf{Fig.~2} (\texttt{\textbackslash label\{fig:wire\_format\}}) showing \texttt{AlFecPayloadHeader}, 2-bit \texttt{codec\_id}, IPv4 ($W{=}32$) / IPv6 ($W{=}128$) CIDR layout, transit-first \texttt{OFPGT\_ALL} egress rewrite, and $(block\_id, esi, codec\_id)$ reordering immunity.}
+To capture both co-channel wireless contention and multi-flow scalability, let $\mathcal{S} = \{1,\dots,S\}$ denote concurrent multicast UDP flows and let $\mathcal{A}_{\mathrm{all}} = \mathcal{A} \cup \mathcal{A}_{\mathrm{uc}}$ augment multicast APs with any co-located unicast-only APs $\mathcal{A}_{\mathrm{uc}}$. An undirected carrier-sense conflict graph $\mathcal{G}_{\mathrm{cs}} = (\mathcal{A}_{\mathrm{all}}, \mathcal{E}_{\mathrm{cs}})$ connects APs tuned to the same channel $c(j) = c(j')$ within clear-channel assessment (CCA) range, defining the local contention neighbourhood and active multicast interferers of AP~$j$ as
+\begin{align}
+\label{eq:conflict_sets}
+\mathcal{N}_{\mathrm{cs}}(j) &= \{j\} \cup \bigl\{j'\in\mathcal{A}_{\mathrm{all}} : (j,j')\in\mathcal{E}_{\mathrm{cs}}\bigr\}, \nonumber\\
+\mathcal{N}_{\mathrm{mc}}(j) &= \mathcal{N}_{\mathrm{cs}}(j) \cap \mathcal{A}.
+\end{align}
+Across host population $\mathcal{U} = \{1,\dots,U\}$, each UE $u$ associates with AP $\phi(u,t)$ and subscribes to flow subset $\Psi(u,t) \subseteq \mathcal{S}$. The per-flow AP subscriber cohort $\mathcal{U}_{i,j}(t)$ and aggregate AP reporting cohort $\mathcal{U}_j(t)$ are therefore
+\begin{align}
+\label{eq:u_ij}
+\mathcal{U}_{i,j}(t) &= \bigl\{ u \in \mathcal{U} : i \in \Psi(u,t) \land \phi(u,t) = j \bigr\}, \nonumber\\
+\mathcal{U}_j(t) &= \bigcup_{i \in \mathcal{S}} \mathcal{U}_{i,j}(t),
+\end{align}
+which induce active per-AP flows $\mathcal{S}_j(t) = \{i : |\mathcal{U}_{i,j}(t)|>0\}$ and active per-flow APs $\mathcal{A}_i(t) = \{j : |\mathcal{U}_{i,j}(t)|>0\}$.
 
-To prune parity upstream without per-packet deep inspection, each source/repair packet is assigned a cumulative layer index $\ell \in \{0,\dots,L_{\max}\}$ encoded in the low $\lceil \log_2(L_{\max}{+}1)\rceil$ bits of an IPv4 ($W{=}32$) or IPv6 ($W{=}128$) multicast destination address (Fig.~\ref{fig:wire_format}). Core switches execute transit-first longest-prefix matching over dyadic CIDR masks; at AP-facing egress ports, an OpenFlow \texttt{OFPGT\_ALL} action bucket rewrites the destination IP/MAC back to the canonical base group address so unmodified APs and UEs receive standard single-group frames. Furthermore, the compact \texttt{AlFecPayloadHeader} carries a 2-bit \texttt{codec\_id} and self-describing tuple $(\mathrm{block\_id}, \mathrm{esi}, \mathrm{codec\_id})$, conferring complete immunity to intra-network packet reordering.
+At the head end, flow~$i$ enters root switch $v_{\mathrm{src}}(i)$ over ingress link $e_{\mathrm{in}}(i) = (\mathrm{tx}_i, v_{\mathrm{src}}(i))$ under one of two operationally distinct ingress configurations governed by binary flag $\chi_{\mathrm{tx,cap},i} \in \{0,1\}$:
+\begin{itemize}
+    \item \emph{VNF-Labelled Ingress ($\chi_{\mathrm{tx,cap},i}=0$):} When the content source is a black-box commercial appliance whose source code cannot be altered, traffic passes through a lightweight virtual network function (VNF) labeller emitting the full worst-case repair budget $R_{\max,i}$ toward $v_{\mathrm{src}}(i)$, allowing the OpenFlow core to strip surplus layers before they traverse downstream trunks.
+    \item \emph{Cooperative Sender Ingress ($\chi_{\mathrm{tx,cap},i}=1$):} When the application encoder exposes a northbound API, the Bx-SDN controller caps root parity emission dynamically at the highest downstream AP demand (plus burst headroom), eliminating unnecessary parity already on $e_{\mathrm{in}}(i)$.
+\end{itemize}
 
-\begin{figure}[t]
-\figplaceholder{3.0cm}{Fig.~2: Wire Protocol, CIDR Addressing, and Egress Transparency}{%
-\textbf{Placeholder Spec (\texttt{\textbackslash label\{fig:wire\_format\}}):} Two-panel schematic: (a)~\texttt{AlFecPayloadHeader} byte layout with 2-bit \texttt{codec\_id} (\texttt{00}=Raw, \texttt{01}=\texttt{RS\_256}, \texttt{10}=\texttt{RaptorQ}), \texttt{block\_id}, \texttt{esi}, and \texttt{VBR-3} chunk metadata; (b)~IPv4 ($W{=}32$) / IPv6 ($W{=}128$) maskable cumulative CIDR bit allocation and transit-first \texttt{OFPGT\_ALL} egress rewrite to canonical base multicast group.}
-\caption{Maskable cumulative IPv4/IPv6 CIDR addressing, \texttt{AlFecPayloadHeader} layout, and transparent \texttt{OFPGT\_ALL} egress group rewrite.}
+\subsection{Maskable Cumulative Layer Addressing, Egress Transparency, and Reordering Immunity}
+
+A central hardware challenge in OpenFlow~1.3 switch pipelines is filtering cumulative FEC parity layers at line rate using only standard match-action tables rather than bespoke deep-packet inspection. Bx-SDN achieves this by partitioning each block's $R_{\max,i}$ repair datagrams into $L_{\max,i}$ ordered cumulative layers $\mathcal{B}_{i,1},\dots,\mathcal{B}_{i,L_{\max,i}}$, such that granting an AP access to layer $k$ delivers $C_i(k) = \sum_{n=1}^k |\mathcal{B}_{i,n}|$ repair packets. Sizing layers logarithmically ($|\mathcal{B}_{i,1}|=1$ and $|\mathcal{B}_{i,n}| \approx \lceil \rho_{\mathrm{lay},i}^{n-1}\rceil$) satisfies two opposing goals simultaneously: the fine initial step bounds provisioning overshoot relative to exact demand $r_{\mathrm{req}}$, while geometric scaling covers the full protection range using only $L_{\max,i} = 16$ layers:
+\begin{align}
+\label{eq:layer_quant_bound}
+0 \le C_i(k_{i,j}) - r_{\mathrm{req}} &< \bigl|\mathcal{B}_{i,k_{i,j}}\bigr|, \\
+\label{eq:layer_id}
+\Lambda_{i,n} = \Lambda_{\mathrm{base},i} + (n - 1),\;\; & 1 \le n \le L_{\max,i} \le 2^W.
+\end{align}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig_j1_2_wire_protocol_and_cidr.pdf}
+\caption{Bx-SDN wire protocol and OpenFlow~1.3 CIDR realisation: (a)~self-describing \texttt{AlFecPayloadHeader} with 2-bit \texttt{codec\_id} and symbol-chunking metadata; (b)~$W$-bit cumulative addressing (\texttt{OFPXMT\_OFB\_IPV4\_SRC} / \texttt{OFPXMT\_OFB\_IPV6\_SRC}) and transit-first \texttt{OFPGT\_ALL} isolation with optional egress rewrite ($\chi_{\mathrm{rw},j}=1$).}
 \label{fig:wire_format}
-\end{figure}
+\end{figure*}
 
-\subsection{Packetised Dual-Codec Sizing, VBR-3 Coalescing, and Option~B Zero-TCAM Switching}
-\blueprintbox{\textbf{Target Budget:} 0.55~pp. \textbf{Included:} \textbf{Theorem~1} (\texttt{\textbackslash label\{thm:codec\_sizing\}}) unifying v3 \texttt{Prop.~1}, \texttt{Prop.~7}, \texttt{Prop.~8.1/8.3}; 4-line proof sketch; 2-sentence dismissal of \texttt{LDPC}/\texttt{XOR\_2D}. \textbf{Deferred:} Line-by-line proof to \textbf{Appendix~S-A}.}
+As illustrated in Fig.~\ref{fig:wire_format}, systematic flow traffic $T_{i,0}$ preserves its native destination tuple $(\mathcal{M}_{i,0}, P_{\mathrm{dst},i,0})$ so unmodified legacy clients can even decode raw streams when parity is absent. All repair layers $T_{i,n}$ share a single companion repair group $(\mathcal{M}_{i,\mathrm{fec}}, P_{\mathrm{dst},i,\mathrm{fec}})$, while the layer index $\Lambda_{i,n}$ in~\eqref{eq:layer_id} is stamped directly into the maskable L3 source address field: \texttt{OFPXMT\_OFB\_IPV4\_SRC} ($W=32$) for IPv4 or \texttt{OFPXMT\_OFB\_IPV6\_SRC} ($W=128$, allocated within aligned \texttt{/120} blocks alongside \texttt{FF00::/8} MLDv2~\cite{ref_mldv2}) for IPv6. Because standard hardware TCAMs natively evaluate arbitrary prefix masks on source IP fields, contiguous prefix ranges $[1, k_{i,j}]$ match in single-cycle lookup hardware without consuming per-layer multicast group addresses or VLAN tags.
 
-We briefly exclude low-density parity-check (\texttt{LDPC}-Staircase, RFC~5170~\cite{ref_rfc5170}) and two-dimensional XOR (\texttt{XOR\_2D}) codes from our dual-codec engine: at short block sizes ($K < 500$ packets required for bounded real-time latency), sparse graph codes exhibit significant overhead inefficiency, while \texttt{XOR\_2D} fails catastrophically on $2\times 2$ erasure stopping sets. Consequently, our framing pairs systematic $\mathrm{GF}(2^8)$ Reed--Solomon (\texttt{RS\_256}, $N \le 255$) with RaptorQ (\texttt{RQ}), governed by Theorem~\ref{thm:codec_sizing}.
+On the receiver side, standard wildcard-source UDP sockets using \texttt{recvfrom()} accept all forwarded repair layers directly with zero packet rewriting anywhere in the fabric. Should a legacy application bind a fixed source-IP filter ($\chi_{\mathrm{rw},j}=1$), the egress OpenFlow switch enforces transit-first \texttt{OFPGT\_ALL} group isolation: bucket~1 applies \texttt{OFPIT\_APPLY\_ACTIONS} to forward unmodified $\Lambda_{i,n}$ packets to downstream trunk switches, whereas bucket~2 executes \texttt{Set-Field}($\mathcal{F}_{\mathrm{layer}}\leftarrow\Lambda_{\mathrm{canon},i}$) exclusively before transmitting out of AP port $p_{\mathrm{eg}}(j)$. Finally, placing explicit (\texttt{block\_id}, \texttt{esi}, \texttt{codec\_id}) fields inside the self-describing \texttt{AlFecPayloadHeader} (Fig.~\ref{fig:wire_format}(a)) guarantees strict decoding immunity against packet reordering across parallel switch paths or WMM access categories.
 
-\begin{theorem}[Packetised Dual-Codec Sizing, \texttt{VBR-3} Coalescing, and \texttt{Option~B} Zero-TCAM Switching]
+\subsection{Decoupled Framing, Dual-Codec Taxonomy, Coalesced Symbol Framing, and Real-Time FEC Selection}
+
+Having established L3/L4 layer addressing, the packetised framing and error-correction engine must accommodate diverse traffic profiles ranging from $128\text{~B}$ industrial telemetry to $1{,}400\text{~B}$ live video bursts. Following IETF FECFRAME conventions~\cite{ref_rfc6681,ref_rfc6363}, flow~$i$ with source rate $R_{\mathrm{src},i}$, protection window $T_{w,i}$, and finite-field symbol size $S_{\mathrm{sym},i}$ packs $G_{\mathrm{src},i}$ source symbols and $G_{\mathrm{fec},i}$ repair symbols per UDP datagram:
+\begin{align}
+\label{eq:payload_sizes}
+S_{q,i} &= G_{q,i} S_{\mathrm{sym},i} + S_{\mathrm{hdr},q,i}, \qquad q \in \{\mathrm{src},\mathrm{fec}\}, \\
+\label{eq:k_pkt}
+K_{\mathrm{pkt},i} &= \left\lceil \frac{R_{\mathrm{src},i} T_{w,i}}{G_{\mathrm{src},i} S_{\mathrm{sym},i}} \right\rceil, \qquad K_i = G_{\mathrm{src},i} K_{\mathrm{pkt},i} \le K_{\max,i}^{\mathrm{FEC}}.
+\end{align}
+A naive block encoder holds an entire window's data in memory before emitting parity in a single burst, adding up to $T_{w,i}$ of playout delay and exposing the parity tail to correlated interference bursts. Bx-SDN avoids both pitfalls through \emph{causal interleaved pacing}: source packets of block~$w$ stream onto the wire immediately as generated over $[wT_{w,i},(w+1)T_{w,i})$, while parity packets protecting already-completed block $(w-1)$ are uniformly interleaved into the same interval. Clean blocks incur zero codec buffering delay, and parity bursts are time-spread across channel fade durations.
+
+For symmetric grouping ($G_{\mathrm{src},i}=G_{\mathrm{fec},i}=G_i$) under independent packet erasure probability $l$ across $N_{\mathrm{pkt}} = K_{\mathrm{pkt},i} + r$ transmitted packets, let $P_{\mathrm{fail},i}^{\mathrm{FEC}}(\delta)$ denote the conditional codec decoding failure probability when $\delta$ surplus symbols arrive beyond the minimum $K_i$. The resulting block failure rate $\mathcal{P}_{\mathrm{blk},i}(r,l)$ and minimum repair threshold $r_i^*(l;\epsilon_{\mathrm{blk},i})$ satisfying block-loss SLA $\epsilon_{\mathrm{blk},i}$ are
+\begin{align}
+\label{eq:fec_kernel}
+P_{\mathrm{fail},i}^{\mathrm{FEC}}(\delta) &= \min\!\bigl(1,\, \kappa_{\mathrm{fec},i}10^{-\beta_{\mathrm{fec},i}(\delta+1)}\bigr) \quad (\delta\ge 0;\,\text{else }1), \\
+\label{eq:p_blk_sym}
+\mathcal{P}_{\mathrm{blk},i}(r, l) &= \sum_{m=0}^{N_{\mathrm{pkt}}} \binom{N_{\mathrm{pkt}}}{m}(1{-}l)^m l^{N_{\mathrm{pkt}}-m} \nonumber\\
+&\qquad \times P_{\mathrm{fail},i}^{\mathrm{FEC}}\bigl(G_i(m{-}K_{\mathrm{pkt},i})\bigr), \\
+\label{eq:r_star}
+r_i^*(l;\epsilon_{\mathrm{blk},i}) &= \min\bigl\{ r \le R_{\max,i} : \mathcal{P}_{\mathrm{blk},i}(r,l) \le \epsilon_{\mathrm{blk},i} \bigr\}.
+\end{align}
+
+Within the dual-codec engine, binary LDPC-Staircase (RFC~5170)~\cite{ref_rfc5170} and two-dimensional XOR are excluded: at typical finite block lengths ($K < 500$), LDPC suffers 7\%--18\% iterative peeling reception overhead, whereas two-dimensional XOR fails deterministically on $2\times 2$ stopping sets triggered by two-state wireless bursts. Instead, Bx-SDN pairs systematic $\mathrm{GF}(2^8)$ Cauchy Reed--Solomon ($\mathrm{RS}_{256}$, RFC~5510/6865)~\cite{ref_rfc5510,ref_rfc6865} with RaptorQ (RQ, RFC~6330)~\cite{ref_rfc6330}. Bounded by the 8-bit Galois-field codeword ceiling $N_{\max}^{\mathrm{RS}} = 255$, $\mathrm{RS}_{256}$ achieves zero reception overhead whenever $K_{\mathrm{eff}} + R \le 255$; above this threshold, it must partition the stream into $B_{\mathrm{sub}}^{\mathrm{RS}} = \lceil(K_{\mathrm{eff}}+R)/255\rceil$ independent sub-blocks, suffering sub-block overflow failure~\eqref{eq:rs_subblock_fail}. Conversely, RQ supports unified blocks up to $K_{\max}^{\mathrm{RQ}} = 56{,}403$ symbols at a minor inactivation probability~\eqref{eq:rq_fail}:
+\begin{align}
+\label{eq:rs_subblock_fail}
+P_{\mathrm{blk}}^{\mathrm{RS}}(K_{\mathrm{eff}}, R) &= 1 - \prod_{m=1}^{B_{\mathrm{sub}}^{\mathrm{RS}}} \Bigl(1 - P_{\mathrm{blk}}^{\mathrm{MDS}}(K_m, R_m)\Bigr), \\
+\label{eq:rq_fail}
+P_{\mathrm{fail}}^{\mathrm{RQ}}(e{\mid}R) &= \min\!\bigl(1,\, 0.85{\cdot}0.567^{(R-e)^+}\bigr)\;\;(e{\le}R;\,\text{else }1).
+\end{align}
+Equating $\mathrm{RS}_{256}$ Gaussian elimination complexity $\mathcal{T}_{\mathrm{dec}}^{(\mathrm{RS})}$ against RQ's setup-plus-inactivation time $\mathcal{T}_{\mathrm{dec}}^{(\mathrm{RQ})}$ establishes an exact CPU crossover $K_{\mathrm{cross}}^{\mathrm{CPU}}(l, S_{\mathrm{sym}})$ complementing the field ceiling $K_{\mathrm{cross}}^{\mathrm{field}}(R) = 255 - R$.
+
+Variable-bit-rate (VBR) media and tiny telemetry streams pose a secondary framing inefficiency: naive max-length padding inflates every short datagram to MTU size, while RFC~6681 virtual zero-padding~\cite{ref_rfc6681} still emits bloated max-length repair frames and maps one symbol per packet. Under \emph{fixed-symbol chunking and repair coalescing}, Bx-SDN transmits each variable-length systematic ADU $\{L_k\}_{k=1}^{K_{\mathrm{adu}}}$ completely unpadded onto the wire, virtually chunks it at the codec into $K_{\mathrm{sym}} = \sum_{k=1}^{K_{\mathrm{adu}}} \lceil L_k / S_{\mathrm{sym}} \rceil$ uniform symbols, and packs $m_{\mathrm{pack}} \ge 1$ repair symbols into each repair frame ($L_{\mathrm{fec}} = m_{\mathrm{pack}} S_{\mathrm{sym}}$). For VBR streams and short telemetry datagrams of payload size $L_{\mathrm{app}}^{(s)} \ll L_{\mathrm{MTU}}$, respectively, the resulting multicast occupancy and coalescing airtime compression ratio become
+\begin{align}
+\label{eq:chunk_coal}
+\rho_{\mathrm{mc}}^{\mathrm{chunk}} &= T_{\mathrm{blk}}^{-1}\!\Biggl[\sum_{k=1}^{K_{\mathrm{adu}}} T_{\mathrm{PPDU}}(L_k) \nonumber\\
+&\qquad\qquad + \left\lceil\frac{r^*(K_{\mathrm{sym}})}{m_{\mathrm{pack}}}\right\rceil T_{\mathrm{PPDU}}(L_{\mathrm{fec}})\Biggr], \\
+\label{eq:coal_airtime_ratio}
+\frac{\rho_{\mathrm{fec}}^{\mathrm{coal}}(m_{\mathrm{pack}})}{\rho_{\mathrm{fec}}^{\mathrm{uncoal}}} &= \frac{\lceil R_{\mathrm{sym}}/m_{\mathrm{pack}} \rceil}{R_{\mathrm{sym}}} \frac{T_{\mathrm{PPDU}}(m_{\mathrm{pack}} L_{\mathrm{app}}^{(s)})}{T_{\mathrm{PPDU}}(L_{\mathrm{app}}^{(s)})}.
+\end{align}
+Crucially, because systematic datagrams remain unchunked and unbuffered, every non-erased packet (fraction $1-l$) experiences immediate wire pass-through latency $D_{\mathrm{ADU}}^{(q)} = \tau_{\mathrm{wire}}$ for all quantiles $q \le 1 - l$. Simultaneously, the real-time FEC selection policy $\pi_{\mathrm{codec},i} \in \{\mathrm{DYNAMIC}, \mathrm{FIXED\text{-}RS}, \mathrm{FIXED\text{-}RQ}\}$ dynamically switches the 2-bit \texttt{codec\_id} around threshold $K_{\mathrm{sw}} = \min(K_{\mathrm{cross}}^{\mathrm{field}}(R), K_{\mathrm{cross}}^{\mathrm{CPU}})$ with hysteresis $\Delta K_{\mathrm{hyst}}^{\mathrm{codec}}$:
+\begin{equation}
+\label{eq:codec_policy}
+\mathrm{id}_i(t) =
+\begin{cases}
+0\;(\mathrm{RS}_{256}), & \pi_{\mathrm{codec},i} = \mathrm{FIXED\text{-}RS}, \\
+1\;(\mathrm{RQ}), & \pi_{\mathrm{codec},i} = \mathrm{FIXED\text{-}RQ}, \\
+h_{\mathrm{sw}}\bigl(\hat{K}_{\mathrm{eff},i}(t), c_i^-\bigr), & \pi_{\mathrm{codec},i} = \mathrm{DYNAMIC}.
+\end{cases}
+\end{equation}
+
+Theorem~\ref{thm:codec_sizing} formalises the analytical performance guarantees of this dual-codec framing engine. Practically, Part~1 supplies the network controller with an exact closed-form sizing expression while guaranteeing when $\mathrm{RS}_{256}$ outperforms RQ and vice versa; Part~2 ensures coalesced framing strictly outperforms RFC~6681 without penalising median delivery latency; and Part~3 assures operators that switching codecs dynamically incurs zero switch TCAM churn.
+
+\begin{theorem}[Dual-Codec Sizing, Coalesced Framing Dominance, and Real-Time FEC Selection]
 \label{thm:codec_sizing}
-Consider an erasure channel with worst-cohort loss probability $p_{\max}$ and target block failure threshold $\epsilon_{\mathrm{SLA}}$. Let $K$ denote source symbols per block and $R$ the parity symbol count.
+Under~\eqref{eq:payload_sizes}--\eqref{eq:codec_policy} for erasure rate $l \in [0,1)$ and target SLA $\epsilon_{\mathrm{blk},i} \in (0,1)$:
 \begin{enumerate}
-    \item \emph{Exact Tail \& Sub-Block Splitting:} For \texttt{RS\_256}, the minimum parity $R_{\mathrm{RS}}$ satisfies the Binomial Chernoff/KL bound $\Pr[\mathrm{Bin}(K{+}R_{\mathrm{RS}}, p_{\max}) > R_{\mathrm{RS}}] \le \epsilon_{\mathrm{SLA}}$ when $K{+}R_{\mathrm{RS}} \le 255$, and otherwise partitions into $m = \lceil K / K_{\mathrm{sub}} \rceil$ interleaved sub-blocks. For \texttt{RQ}, $R_{\mathrm{RQ}}$ accounts for the $2\text{--}3$ symbol reception overhead~\cite{ref_rfc6330}.
-    \item \emph{\texttt{VBR-3} Fixed-Symbol Dominance \& Pass-Through Latency:} Chunking and packing variable-bitrate (VBR) frames into fixed-size codec symbols (\texttt{VBR-3}) strictly dominates variable-padding schemes in airtime efficiency and preserves zero-buffering systematic pass-through latency $p_{50} = \tau_{\mathrm{wire}}$.
-    \item \emph{\texttt{Option~B} Zero-TCAM Switching:} Live codec transitions (\texttt{AUTO} EWMA switching or admin overrides \texttt{HARD\_RS\_256}/\texttt{HARD\_RQ}) mutate only the 2-bit \texttt{codec\_id} in \texttt{AlFecPayloadHeader} while keeping cumulative layer prefixes invariant, yielding $\Delta\mathrm{TCAM} = \Delta\mathrm{FlowMod} = 0$.
+    \item \emph{KL/Chernoff Ordering and Dual-Codec Crossover:} With kernel threshold $m_{\mathrm{req},i} = K_{\mathrm{pkt},i} + \lceil\delta_{0,i}/G_i\rceil$, $\tilde{\epsilon}_i = (1-\theta)\epsilon_{\mathrm{blk},i}$, and $c_i = 2\ln(1/\tilde{\epsilon}_i)$, the Kullback--Leibler bound $r_i^{\mathrm{KL}}$ and closed-form quadratic Chernoff bound $r_i^{\mathrm{Ch}} = \min\bigl(R_{\max,i},\, \lceil (\sqrt{c_i} + \sqrt{c_i + 4(m_{\mathrm{req},i}-1)})^2 / (4(1-l)) \rceil - K_{\mathrm{pkt},i}\bigr)$ obey
+    \begin{equation}
+    \label{eq:bound_ordering}
+    r_i^*(l; \epsilon_{\mathrm{blk},i}) \le r_i^{\mathrm{KL}}(l; \epsilon_{\mathrm{blk},i}) \le r_i^{\mathrm{Ch}}(l; \epsilon_{\mathrm{blk},i}).
+    \end{equation}
+    Single-block $\mathrm{RS}_{256}$ strictly dominates RQ in parity overhead and CPU runtime for $K_{\mathrm{eff}} < K_{\mathrm{sw}}$, whereas RQ eliminates sub-block splitting~\eqref{eq:rs_subblock_fail} whenever $K_{\mathrm{eff}}+R > 255$.
+    \item \emph{Coalesced Symbol Framing Dominance and Pass-Through Delay:} For VBR traffic with $L_{\mathrm{fec}} > \bar{L}+S_{\mathrm{sym}}$ and $m_{\mathrm{pack}}\ge 2$, fixed-symbol chunking and repair coalescing~\eqref{eq:chunk_coal} strictly lowers multicast airtime below both RFC~6681 virtual zero-padding ($\rho_{\mathrm{mc}}^{\mathrm{vzp}}$) and max-length padding ($\rho_{\mathrm{mc}}^{\mathrm{pad}}$), while systematic pass-through guarantees $D_{\mathrm{ADU}}^{(q)}=\tau_{\mathrm{wire}}$ for $q\le 1-l$ and bounded recovery tail $\le T_{\mathrm{blk}}+\tau_{\mathrm{wire}}+\tau_{\mathrm{rep,tail}}+\tau_{\mathrm{cpu}}^{(c)}$.
+    \item \emph{Zero-TCAM Real-Time FEC Selection:} Updating the L7 \texttt{codec\_id} leaves wired OpenFlow match rules invariant ($\Delta N_{\mathrm{TCAM}}^{\mathrm{codec}} = \Delta N_{\mathrm{FlowMod}}^{\mathrm{codec}} = 0$) and eliminates switching oscillation under bounded rate perturbations $|\Delta \hat{K}_{\mathrm{eff}}| < \Delta K_{\mathrm{hyst}}^{\mathrm{codec}}$.
 \end{enumerate}
 \end{theorem}
 
 \begin{IEEEproof}[Proof Sketch]
-Part~1 follows from exact Binomial tail inversion via Kullback--Leibler divergence $D_{\mathrm{KL}}(\cdot\|\cdot)$ and union bounds across $m$ interleaved $\mathrm{GF}(2^8)$ sub-blocks. Part~2 applies Jensen's inequality to symbol-padding waste and tracks the first systematic packet arrival ($\tau_{\mathrm{wire}}$). Part~3 observes that OpenFlow~1.3 match/action rules inspect solely the L3/L4 cumulative CIDR prefix, decoupling \texttt{codec\_id} from switch TCAM state. Full line-by-line proof is provided in Appendix~S-A.
+Part~1 splits~\eqref{eq:p_blk_sym} at $m_{\mathrm{req},i}$, applies Sanov's relative-entropy inequality, and proves $D_{\mathrm{KL}}(a\|p) \ge (p-a)^2/(2p)$ via $g''(a) > 0$, while Descartes' rule of signs establishes uniqueness of $K_{\mathrm{cross}}^{\mathrm{CPU}}$. Part~2 applies monotonicity of $T_{\mathrm{PPDU}}(L)$ and CLT asymptotics $r^*(K)=\frac{l}{1-l}K+O(\sqrt{K})$ to~\eqref{eq:chunk_coal}, while unbuffered systematic delivery isolates pass-through quantiles. Part~3 holds because OpenFlow rules match solely on L3/L4 header fields (complete proof in Appendix~S-A of the Online Supplementary Material).
 \end{IEEEproof}
+
+Having established Bx-SDN's wire format and dual-codec framing engine, Section~IV develops the closed-loop telemetry protocol, congestion-guarded conformal layer selector, and upstream CIDR compilation algorithm.
 
 \section{Event-Triggered Telemetry, Guarded Conformal Control, and Upstream CIDR Pruning}
 
-\subsection{Event-Triggered Dual-Mode UDP Telemetry, O(1) Sub-Sampling, and Lease De-Biasing}
-\blueprintbox{\textbf{Target Budget:} 0.50~pp. \textbf{Included:} 14~B (15~s) heartbeat vs.\ 40~B (1~s) dithered diagnostic; $K_{\mathrm{target}}=30$ cohort cap; Soft-State Lease De-Biasing framed modestly vs.\ 260~s IGMP~\cite{ref_igmpv3}. \textbf{Pared Down:} Raw packet byte offsets.}
+The control loop of Bx-SDN connects wireless receivers to wired OpenFlow~1.3 switches through three sequential stages executed every control epoch $\Delta t$ (typically $0.5\text{~s}$): (i)~compact event-triggered UDP telemetry with soft-state lease de-biasing maintains accurate channel statistics at negligible wireless cost; (ii)~a two-stage guarded conformal and multiple-choice knapsack controller (Policy~CG-QC) converts those loss statistics into safe per-AP layer caps; and (iii)~post-order tree propagation and Make-Before-Break dyadic prefix compilation translate per-AP demands into line-rate switch rules.
 
-To avoid feedback implosion in 150+ UE cells, each UE emits a compact 14~B UDP heartbeat every 15~s under nominal decoding, switching to a 40~B dithered diagnostic report every 1~s only when residual erasure or block failure triggers an event threshold. The SDN controller caps per-AP feedback evaluation at $K_{\mathrm{target}}=30$ UEs via uniform $O(1)$ sub-sampling, maintaining feedback bandwidth below $0.1\%$ of channel capacity. Rather than relying on slow 260~s IGMPv3/MLDv2 group membership timeouts~\cite{ref_igmpv3}, the controller performs clean, IGMP-independent soft-state lease housekeeping across AP cohorts, preventing stale departed UEs from biasing redundancy upward.
+\subsection{Event-Triggered Dual-Mode UDP Feedback, $O(1)$ Cohort Cap, and Lease De-Biasing}
 
-\subsection{Guarded Change-Point/Surplus Conformal Calibration and Unified Policy \texttt{CG-QC}}
-\blueprintbox{\textbf{Target Budget:} 0.60~pp. \textbf{Included:} \textbf{Theorem~2} (\texttt{\textbackslash label\{thm:cgqc\_conformal\}}) unifying \texttt{Prop.~2-v2}, \texttt{Prop.~3-v2}, \texttt{Prop.~6} (Wilks+Burst quantile, self-scaling conformal step + Binomial change-point / $T_{\mathrm{hold}}{=}4\text{~s}$, $T_{90\%}{=}8\text{~s}$ decay, $O(S L_{\max})$ MCKP DP + 20\% floor + anti-windup); 4-line proof sketch. \textbf{Deferred:} Full proof to \textbf{Appendix~S-B}.}
+Each UE $u \in \mathcal{U}_{i,j}(t)$ tracks both its exponentially weighted moving average (EWMA) pre-FEC erasure rate $\hat{l}_{u,i}(t)$ and per-block erasure variance $\hat{\sigma}_{E,u,i}^2(t)$ over lookback window $\mathcal{W}_{u,i}(t)$ using forgetting factor $\lambda_{\mathrm{ewma},i} = 2^{-T_{w,i}/T_{\mathrm{half},i}}$:
+\begin{align}
+\label{eq:ewma_mean_var}
+\hat{l}_{u,i}(t) &= \frac{\sum_{w \in \mathcal{W}_{u,i}(t)} \lambda_{\mathrm{ewma},i}^{\mathrm{age}(w)} \epsilon_{\mathrm{pre},u,i,w}}{\sum_{w \in \mathcal{W}_{u,i}(t)} \lambda_{\mathrm{ewma},i}^{\mathrm{age}(w)}}, \nonumber\\
+\hat{\sigma}_{E,u,i}^2(t) &= \frac{\sum_{w \in \mathcal{W}_{u,i}(t)} \lambda_{\mathrm{ewma},i}^{\mathrm{age}(w)} \bigl(E_{\mathrm{src},u,i,w} - K_{\mathrm{pkt},i}\hat{l}_{u,i}(t)\bigr)^2}{\sum_{w \in \mathcal{W}_{u,i}(t)} \lambda_{\mathrm{ewma},i}^{\mathrm{age}(w)}}.
+\end{align}
+Instead of polling every UE continuously or establishing per-UE TCP sessions, Bx-SDN employs dual-mode event-triggered UDP reporting. Let binary indicator $\chi_{\mathrm{err},u}(t)$ signal when any subscribed flow experiences post-FEC failure ($\hat{e}_{u,i}(t) > 0$) or when pre-FEC loss drifts beyond trigger threshold $\Delta l_{\mathrm{trig},i}$ from the last reported value $l_{u,i}^{\mathrm{rep}}(t)$:
+\begin{align}
+\label{eq:chi_err}
+\chi_{\mathrm{err},u}(t) &= \mathbf{1}\Bigl\{ \exists\, i\in\Psi_j(u,t) : \hat{e}_{u,i}(t){>}0 \nonumber\\
+&\qquad\quad \lor\; \bigl|\hat{l}_{u,i}(t) - l_{u,i}^{\mathrm{rep}}(t)\bigr| \ge \Delta l_{\mathrm{trig},i} \Bigr\}.
+\end{align}
+In normal steady-state operation ($\chi_{\mathrm{err},u}=0$), a UE emits only a minimal 14~B UDP heartbeat every $T_{\mathrm{fb},\max}=15\text{~s}$; upon triggering ($\chi_{\mathrm{err},u}=1$), it transitions immediately to dithered 40--52~B diagnostic reports every $T_{\mathrm{fb},\min}=1\text{~s}$. Furthermore, in ultra-dense auditoriums where hundreds of UEs share a single AP, deterministic cohort sub-sampling bounds the active reporting fraction per AP at
+\begin{equation}
+\label{eq:pi_fb_cap}
+\pi_{\mathrm{fb},j}(t) = \min\!\left(1,\; \frac{K_{\mathrm{target}}}{\max\bigl(1,\, |\mathcal{U}_j(t)|\bigr)}\right),
+\end{equation}
+with $K_{\mathrm{target}}=30$, keeping total control airtime strictly below $0.1\%$ regardless of total crowd size.
 
-\begin{theorem}[Guarded Conformal Calibration and Unified Policy \texttt{CG-QC}]
+A subtle pitfall of event-triggered telemetry is \emph{survivorship bias}: if a controller uses a naive short freshness window (e.g., $2\text{~s}$), quiet UEs whose channels are clean ($\chi_{\mathrm{err},u}=0$, $15\text{~s}$ heartbeat interval) expire between heartbeats, skewing the surviving sample artificially toward failing edge nodes. Conversely, standard IGMPv2/v3 group membership timeouts linger for $260\text{~s}$~\cite{ref_igmpv3} after UEs silently depart. Bx-SDN prevents both failure modes cleanly via a soft-state lease $T_{\mathrm{stale},i} > T_{\mathrm{fb},\max} + \tau_{\mathrm{jit},\max}$ (e.g., $17\text{--}25\text{~s}$). Every silent active UE refreshes within $T_{\mathrm{fb},\max} + \tau_{\mathrm{jit},\max}$ without eviction, guaranteeing zero survivorship bias while bounding retained $\gamma_i$-quantile error tightly within
+\begin{equation}
+\label{eq:quantile_error_bound}
+\bigl|l_{i,j}^{\mathrm{srv},*}(t_m) - l_{i,j}^*(t_m)\bigr| < \Delta l_{\mathrm{trig},i},
+\end{equation}
+and cleanly pruning abandoned AP branches within $17\text{--}25\text{~s}$ without waiting for IGMP querier timers.
+
+\subsection{Guarded Conformal Calibration and Unified Policy~CG-QC}
+
+Using the de-biased per-AP reporting cohort $\mathcal{U}_{i,j}^{\mathrm{srv}}(t_m)$ ($n = |\mathcal{U}_{i,j}^{\mathrm{srv}}|$), Policy~CG-QC determines per-AP layer assignments through two tightly coupled stages.
+
+In \emph{Stage~1 (Burst-Aware Conformal Demand)}, the controller first compensates for correlated wireless interference bursts. Under two-state CTMC contention, consecutive packet drops cluster within a block, inflating block erasure variance by overdispersion ratio $\phi_{\mathrm{disp},u,i} = \max\bigl(1,\, \hat{\sigma}_{E,u,i}^2 / \max(\varepsilon_0,\, K_{\mathrm{pkt},i}\hat{l}_{u,i}(1-\hat{l}_{u,i}))\bigr)$ above an i.i.d.\ Binomial baseline. Each UE's burst-aware repair demand therefore augments the analytical threshold~\eqref{eq:r_star} with an overdispersion margin~\eqref{eq:r_req_burst}. When cohort sub-sampling is active ($\pi_{\mathrm{fb},j} < 1$), choosing the Wilks finite-sample order index $k_\gamma^{\mathrm{conf}}(n)$~\cite{ref_wilks} in~\eqref{eq:wilks_index} (and standard $\min(n, \lceil (n+1)\gamma_i \rceil)$ when unsampled) selects the representative target quantile across the AP's protected subcohort $\mathcal{U}_{i,j}^{(\gamma_i)}$ with confidence $1 - \delta_{\mathrm{sub},i}$:
+\begin{align}
+\label{eq:r_req_burst}
+\hat{r}_{u,i}^{\mathrm{req}}(t_m) &= \min\Bigl(R_{\max,i},\; r_i^*\bigl(\hat{l}_{u,i}(t_m);\epsilon_{\mathrm{blk},i}\bigr) \nonumber\\
+&\!\!+\chi_{\mathrm{burst,rank}}\bigl\lceil z_{1-\epsilon_{\mathrm{blk},i}}(\sqrt{\phi_{\mathrm{disp},u,i}}{-}1)\sqrt{\tfrac{K_{\mathrm{pkt},i}\hat{l}_{u,i}}{1-\hat{l}_{u,i}}}\bigr\rceil\Bigr), \\
+\label{eq:wilks_index}
+k_{\gamma}^{\mathrm{conf}}(n) &= \min\Bigl\{ k{\le}n : \sum_{s=0}^{k-1}\!\binom{n}{s}\gamma_i^s(1{-}\gamma_i)^{n-s} \ge 1{-}\delta_{\mathrm{sub},i} \Bigr\}.
+\end{align}
+
+To eliminate residual model-mismatch error without either sticky $30\text{~s}$ over-provisioning or steady-state under-protection, Stage~1 wraps a self-scaling adaptive conformal integrator~\cite{ref_conformal} (gain $\kappa_{\mathrm{conf},i}^* = \eta_{\mathrm{up},i}\epsilon_{\mathrm{blk},i}R_{\max,i}$) inside two physical guard mechanisms driven by pooled failure $\bar{e}_{i,j}^{(\gamma_i)}$ and minimum symbol margin $\bar{\delta}_{\mathrm{sym},\min,i,j}^{(\gamma_i)}$ across $\mathcal{U}_{i,j}^{(\gamma_i)}$:
+\begin{itemize}
+    \item \emph{Step~1a (Binomial Change-Point Contraction):} Whenever clean median loss drops sharply below the recent burst peak ($l_{i,j}^{\mathrm{peak}} - l_{i,j}^* \ge \Delta l_{\mathrm{cp},i}^*$) while post-FEC SLA holds ($\bar{e}_{i,j}^{(\gamma_i)} \le \epsilon_{\mathrm{blk},i}$) and $\Delta r_{i,j} > 0$, the offset rescales immediately toward the new baseline via~\eqref{eq:delta_l_cp_star}--\eqref{eq:step1a}.
+    \item \emph{Step~1b (Hold-and-Decay Recovery):} After $M_{\mathrm{hold},i}$ consecutive zero-failure epochs ($T_{\mathrm{hold},i}=4\text{~s}$) or when decoded symbol surplus confirms comfortable margin ($\bar{\delta}_{\mathrm{sym},\min,i,j}^{(\gamma_i)} - \delta_{0,i} \ge G_{\mathrm{fec},i}\Delta r_{\mathrm{surp},i}^*$), decay gate $\chi_{\mathrm{dec},i,j} \in \{0,1\}$ becomes active and gently retracts excess burst offset on a physical $T_{90\%,i}=8\text{~s}$ relaxation curve~\eqref{eq:phys_timescales}--\eqref{eq:conformal_update}.
+\end{itemize}
+\begin{align}
+\label{eq:delta_l_cp_star}
+\Delta l_{\mathrm{cp},i}^*(l^{\mathrm{peak}}) &= \max\!\left(\Delta l_{\min,i},\; z_{1-\alpha_{\mathrm{fa},i}}\sqrt{\frac{l^{\mathrm{peak}}(1{-}l^{\mathrm{peak}})}{N_{\mathrm{win},i}}}\right), \\
+\label{eq:step1a}
+\tilde{\Delta r}_{i,j}(t_m) &= \Delta r_{i,j}(t_m) \min\!\left(1,\, \frac{r_i^*(l_{i,j}^*(t_m))}{r_i^*(l_{i,j}^{\mathrm{peak}}(t_m)){+}1}\right), \\
+\label{eq:phys_timescales}
+M_{\mathrm{hold},i} &= \left\lceil \frac{T_{\mathrm{hold},i}}{\Delta t} \right\rceil, \qquad \beta_{\mathrm{dec},i} = 1 - 10^{-\Delta t/T_{90\%,i}}, \\
+\label{eq:conformal_update}
+\Delta r_{i,j}(t_{m+1}) &= \clip_{[-r_{\mathrm{trim},i}, R_{\mathrm{hi},i}]}\!\Bigl(\delta_{m,i,j}^{\mathrm{aw}} - \tilde{\Delta r}_{i,j}^- \nonumber\\
+&\qquad\quad + \bigl(1{-}\chi_{\mathrm{dec},i,j}\beta_{\mathrm{dec},i}\bigr)\tilde{\Delta r}_{i,j}^+\Bigr).
+\end{align}
+Adding the resulting conformal correction to baseline demand produces target packet budget $r_{\mathrm{target},i,j} = \clip_{[0, R_{\max,i}]}(r_{i,j}^{\mathrm{base}} + \lceil\Delta r_{i,j}\rceil)$, which Stage~1 quantises into desired layer count $k_{i,j}^{\mathrm{QC}}(t_m)$ using a downward deadband hysteresis margin $\Delta r_{\mathrm{hyst},i}$ (preventing minor channel jitter from toggling switch rules relative to prior state $k_{i,j}^- = k_{i,j}(t_{m-1})$):
+\begin{equation}
+\label{eq:k_qc}
+k_{i,j}^{\mathrm{QC}}(t_m) =
+\begin{cases}
+k_{i,j}^-, & \substack{\bar{e}_{i,j}^{(\gamma_i)}\le\epsilon_{\mathrm{blk},i},\; k_{i,j}^-\ge k_{\min,i},\\ 0\le C_i(k_{i,j}^-)-r_{\mathrm{target},i,j}\le\Delta r_{\mathrm{hyst},i},} \\
+k_{i,j}^{\mathrm{raw}}(t_m), & \text{otherwise}.
+\end{cases}
+\end{equation}
+
+In \emph{Stage~2 (Congestion-Guarded Admission Control)}, Policy~CG-QC prevents aggressive multi-stream parity requests from starving co-hosted unicast TCP flows or overflowing AP queues. Across each co-channel domain $\mathcal{D} \subseteq \mathcal{A}$ with active flow--AP pairs $\mathcal{P}_{\mathcal{D}}(t_m)$, it computes the maximum allowable multicast airtime budget $\bar{\rho}_{\mathrm{mc},\mathcal{D}}(t_m)$ after subtracting interference, beacons, telemetry, a stability margin $\mu_{\mathrm{guard},\mathcal{D}} = 0.08$, and a hard minimum unicast service floor $\rho_{\mathrm{uc},\min,\mathcal{D}} = 0.20$:
+\begin{align}
+\label{eq:rho_bar_mc}
+\bar{\rho}_{\mathrm{mc},\mathcal{D}}(t_m) &= \max\Bigl(0,\, \min\Bigl(\rho_{\max,\mathcal{D}},\, (1{-}\mu_{\mathrm{guard},\mathcal{D}}) \nonumber\\
+&\quad \times \bigl(1{-}\rho_{\mathrm{int},\mathcal{D}}{-}\rho_{\mathrm{admin},\mathcal{D}}{-}\rho_{\mathrm{fb},\mathcal{D}}\bigr) - \rho_{\mathrm{uc},\min,\mathcal{D}}\Bigr)\Bigr).
+\end{align}
+Whenever requested Stage~1 layer airtimes fit inside integer domain budget $A_{\max,\mathcal{D}}$ ($\sum a_{i,j}(k_{i,j}^{\mathrm{QC}}) \le A_{\max,\mathcal{D}}$), Policy~CG-QC sets $k_{i,j}^{\mathrm{CG}} = k_{i,j}^{\mathrm{QC}}$ without distortion. During heavy multi-stream congestion, Stage~2 solves a weighted Multiple-Choice Knapsack Problem (MCKP)~\cite{ref_mckp} maximising audience-weighted utility $\bar{\Psi}_{i,j}^{(\gamma_i)}(k_{i,j})$ minus layer-churn penalty $\xi_i|k_{i,j}-k_{i,j}^-|$, while conditional anti-windup $\delta_{m,i,j}^{\mathrm{aw}}$ halts upward integrator accumulation whenever an AP is throttled:
+\begin{align}
+\label{eq:k_cg_mckp}
+\bm{k}_{\mathcal{D}}^{\mathrm{CG}}(t_m) &= \operatorname*{arg\,max}_{\substack{k_{i,j}\in\{k_{\min,i},\dots,k_{i,j}^{\mathrm{QC}}\}\\ \sum a_{i,j}(k_{i,j})\le A_{\max,\mathcal{D}}}} \sum_{(i,j)\in\mathcal{P}_{\mathcal{D}}} \Bigl[w_{i,j}\bar{\Psi}_{i,j}^{(\gamma_i)}(k_{i,j}) \nonumber\\
+&\qquad\qquad\qquad\qquad\quad - \xi_i\bigl|k_{i,j}{-}k_{i,j}^-\bigr|\Bigr], \\
+\label{eq:aw_step}
+\delta_{m,i,j}^{\mathrm{aw}} &=
+\begin{cases}
+0, & \substack{k_{i,j}^{\mathrm{CG}}(t_m)<k_{i,j}^{\mathrm{QC}}(t_m) \\ \land\; \bar{e}_{i,j}^{(\gamma_i)}(t_m)>\epsilon_{\mathrm{blk},i},} \\
+\frac{\kappa_{\mathrm{conf},i}}{\epsilon_{\mathrm{blk},i}}\bigl(\bar{e}_{i,j}^{(\gamma_i)}(t_m) - \epsilon_{\mathrm{blk},i}\bigr), & \text{otherwise}.
+\end{cases}
+\end{align}
+
+Theorem~\ref{thm:cgqc_conformal} establishes the finite-time reliability, settling speed, and congestion-protection guarantees of Policy~CG-QC. From an engineering standpoint, Part~1 guarantees that the guarded conformal loop neither drifts away from the target block-loss SLA on stationary channels nor remains stuck at excessive parity after transient RF bursts clear; Part~2 ensures co-hosted unicast TCP flows never collapse regardless of multicast traffic volume while computing exact integer allocations in milliseconds.
+
+\begin{theorem}[Guarded Conformal Calibration and Policy~CG-QC]
 \label{thm:cgqc_conformal}
-Let $\hat{q}_t$ be the empirical $(1-\alpha)$-quantile estimated via Wilks' distribution-free order statistic plus burst-margin compensation~\cite{ref_wilks,ref_conformal} over the $K_{\mathrm{target}}=30$ sub-sampled cohort.
+Under~\eqref{eq:ewma_mean_var}--\eqref{eq:aw_step} with cumulative change-point and decay retractions $D_{M,i,j} = \sum_{m=1}^M (d_{m,i,j}^{\mathrm{cp}} + d_{m,i,j}^{\mathrm{dec}})$:
 \begin{enumerate}
-    \item \emph{Self-Scaling Conformal Step \& Physical-Timescale Decay:} Updating the parity surplus offset via $\delta_{t+1} = \mathrm{clip}(\delta_t + \eta_t (\mathbb{I}\{\mathrm{fail}_t\} - \alpha))$ augmented by a Binomial CUSUM change-point detector achieves finite-time settling with hold time $T_{\mathrm{hold}}=4\text{~s}$ and 90\% post-burst decay $T_{90\%}=8\text{~s}$, while guaranteeing long-run coverage $\ge 1-\alpha$.
-    \item \emph{Exact $O(S L_{\max})$ MCKP Policy \texttt{CG-QC}:} Across $S$ concurrent multicast streams sharing AP airtime budget $B_{\mathrm{AP}}$, allocating discrete parity layers $\{\ell_s\}_{s=1}^S \in \{0,\dots,L_{\max}\}^S$ subject to a hard 20\% unicast service floor is solved exactly in $O(S L_{\max})$ operations via multiple-choice knapsack dynamic programming (MCKP DP)~\cite{ref_mckp} with integral anti-windup clamping.
+    \item \emph{Finite-Time Outage Bound and Logarithmic Settling:} On uncongested epochs, Policy~CG-QC satisfies
+    \begin{align}
+    \label{eq:conformal_regret}
+    \frac{1}{M}\sum_{m=1}^M \bar{e}_{i,j}^{(\gamma_i)}(t_m) &\le \epsilon_{\mathrm{blk},i} + \frac{1{-}\epsilon_{\mathrm{blk},i}}{M} \nonumber\\
+    &\quad + \frac{\epsilon_{\mathrm{blk},i}(R_{\max,i}{+}r_{\mathrm{trim},i}{+}D_{M,i,j})}{\kappa_{\mathrm{conf},i} M},
+    \end{align}
+    exhibiting zero steady-state bias on stationary bursty channels ($D_{M,i,j}=0$), while settling from post-burst residual offset $\tilde{\Delta r}_0 > 1$ within $M_{\mathrm{settle},i} \le M_{\mathrm{hold},i} + \lceil\ln(\tilde{\Delta r}_0)/(-\ln(1-\beta_{\mathrm{dec},i}))\rceil = O(\ln \tilde{\Delta r}_0)$ clean epochs.
+    \item \emph{Service Floor, Anti-Windup, and $O(S L_{\max})$ DP:} Stage~2 preserves $\rho_{\mathrm{uc},\mathcal{D}}(t_m) > \rho_{\mathrm{uc},\min,\mathcal{D}} = 0.20$, guarantees $\Delta r_{i,j}(t_{m+1}) \le \Delta r_{i,j}(t_m)$ on throttled epochs, and solves~\eqref{eq:k_cg_mckp} to exact global integer optimality via Bellman MCKP dynamic programming in $O(A_{\max,\mathcal{D}}\sum_{(i,j)}(k_{i,j}^{\mathrm{QC}}-k_{\min,i}+1))$ operations.
 \end{enumerate}
 \end{theorem}
 
 \begin{IEEEproof}[Proof Sketch]
-Wilks' tolerance interval~\cite{ref_wilks} bounds finite-sample quantile variance under sub-sampling; adaptive conformal tracking~\cite{ref_conformal} ensures bounded surplus excursion, while the Binomial CUSUM trigger resets excess margin over $(T_{\mathrm{hold}}, T_{90\%})$. Quantizing airtime slots transforms the constrained utility maximization into a standard $O(S L_{\max})$ MCKP DP with bounded anti-windup. Full proof is in Appendix~S-B.
+Wilks' tolerance distribution~\cite{ref_wilks} yields finite-sample coverage under sub-sampling. Induction proves the upper clip $R_{\mathrm{hi},i}$ never activates, so telescoping~\eqref{eq:conformal_update} gives~\eqref{eq:conformal_regret}, while geometric decay following $M_{\mathrm{hold},i}$ epochs yields logarithmic settling. Stage~2 bounds follow directly from~\eqref{eq:rho_bar_mc}, non-positivity of $\delta_{m,i,j}^{\mathrm{aw}}$ when throttled, and Bellman DP optimality~\cite{ref_mckp} (complete proof in Appendix~S-B).
 \end{IEEEproof}
 
-\subsection{Dual Sender Modes, Upstream Tree Pruning, and $W$-Bit Dyadic CIDR Compilation}
-\blueprintbox{\textbf{Target Budget:} 0.65~pp. \textbf{Included:} \textbf{Theorem~3} (\texttt{\textbackslash label\{thm:sdn\_pruning\_cidr\}}) unifying \texttt{Prop.~4}, \texttt{Cor.~2-v2}, \texttt{Prop.~10}; \textbf{Algorithm~1} (\texttt{\textbackslash label\{alg:cidr\_compiler\}}) $W$-bit dyadic CIDR compiler; WAN RTT decoupling. \textbf{Deferred:} Full proof to \textbf{Appendix~S-C}.}
+\subsection{Dual Ingress Modes, Post-Order Tree Pruning, and $W$-Bit Dyadic CIDR Compilation}
 
-\begin{theorem}[Upstream Tree Pruning, Dyadic CIDR TCAM Bound, and Mode Ordering]
-\label{thm:sdn_pruning_cidr}
-Given a rooted multicast distribution tree $T=(V,E)$ with post-order per-AP demand $k_i^{\mathrm{req}}(a,t) \in \{0,\dots,L_{\max}\}$:
-\begin{enumerate}
-    \item \emph{Exact Post-Order Pruning \& Mode Ordering:} Propagating $k_i^{\max}(v,t) = \max_{c \in \mathrm{child}(v)} k_i^{\max}(c,t)$ upstream minimizes wired link parity load, yielding strict total-cost ordering $\mathrm{Cost}(\texttt{Mode~1}) \le \mathrm{Cost}(\texttt{Mode~0}) \le \mathrm{Cost}(\texttt{N2+}) \le \mathrm{Cost}(\texttt{Oracle Static } x^*\%)$.
-    \item \emph{Scale-Free Hub Switch TCAM Bound:} Compiling contiguous layer demands $[0, k_i^{\max}(c,t)]$ via $W$-bit dyadic CIDR blocks (Algorithm~\ref{alg:cidr_compiler}) limits TCAM entries at any switch $v$ with out-degree $\deg_{\mathrm{out}}(v)$ to at most $1 + \min(\deg_{\mathrm{out}}(v), L_{\max})(\lfloor \log_2 L_{\max}\rfloor + 1)$ rules.
-    \item \emph{Campus vs.\ WAN RTT Decoupling:} Local SDN control loops operate on sub-millisecond campus RTTs independent of upstream WAN source propagation delay.
-\end{enumerate}
-\end{theorem}
+Once Policy~CG-QC assigns per-AP layer caps $\{k_{i,j}(t_m)\}$, the controller embeds them onto the shortest-path multicast distribution tree $\mathcal{T}_i(t_m) = (\mathcal{V}_i, \mathcal{E}_i)$ rooted at ingress switch $v_{\mathrm{src}}(i)$. Each intermediate switch $v$ only needs the highest parity layer required anywhere inside its downstream descendant set $\operatorname{Desc}_i(v, t_m)$, computed via a single post-order traversal~\eqref{eq:k_max_tree}. Under cooperative sender ingress ($\chi_{\mathrm{tx,cap},i}=1$), the controller also signals root emission cap $k_i^{\mathrm{cap}}(t_m) = \min(L_{\max,i}, k_i^{\mathrm{root}}(t_m) + k_{\mathrm{head},i})$ upstream to $\mathrm{tx}_i$~\eqref{eq:r_tx_mode}, yielding pruned wired link load~\eqref{eq:wired_bw_prune}:
+\begin{align}
+\label{eq:k_max_tree}
+k_i^{\max}(v, t_m) &= \max_{j \in \operatorname{Desc}_i(v, t_m)} k_{i,j}(t_m), \\
+\label{eq:r_tx_mode}
+R_{\mathrm{tx},i}(t_m) &= (1{-}\chi_{\mathrm{tx,cap},i})R_{\max,i} \nonumber\\
+&\quad + \chi_{\mathrm{tx,cap},i}\mathbf{1}\{\mathcal{A}_i{\neq}\emptyset\} C_i\!\bigl(k_i^{\mathrm{cap}}(t_m)\bigr), \\
+\label{eq:wired_bw_prune}
+R_{\mathrm{wired},e}^{\mathrm{prune}}(t_m) &= \sum_{i\in\mathcal{S}} \frac{\mathbf{1}\{e{\in}\mathcal{E}_i(t_m)\}}{T_{w,i}}\Bigl[ K_{\mathrm{pkt},i} L_{\mathrm{wire},i}^{\mathrm{src}} \nonumber\\
+&\quad + C_i(k_i^{\max}(v,t_m)) L_{\mathrm{wire},i}^{\mathrm{fec}} \Bigr].
+\end{align}
 
-\begin{IEEEproof}[Proof Sketch]
-Post-order monotonicity follows by induction from leaves to root; \texttt{Mode~1} eliminates redundant ingress parity prior to the VNF hop (\texttt{Mode~0}). Any prefix interval $[0, k]$ over $\{0,\dots,L_{\max}\}$ decomposes into at most $\lfloor\log_2 L_{\max}\rfloor+1$ dyadic prefixes, giving the stated TCAM bound after deduplicating identical downstream demands. Full proof is in Appendix~S-C.
-\end{IEEEproof}
+To install arbitrary port-filtering thresholds $0 < \kappa_1 < \dots < \kappa_{D_{v,i}}$ at switch $v$ without enumerating individual layer rules, Bx-SDN aligns each flow's base identifier modulo the enclosing power of two, $\Lambda_{\mathrm{base},i} \equiv 0 \pmod{2^{\lceil\log_2 L_{\max,i}\rceil}}$. Each distinct threshold $\kappa_d$ then decomposes cleanly into disjoint binary power-of-two blocks whose count equals its Hamming weight $\popcount(\kappa_d)$, paired with one switch-wide fallback drop rule (\texttt{224.0.0.0/4} or \texttt{FF00::/8}) for surplus layers above $\kappa_D$~\eqref{eq:rules_aligned}. Shortest-path weights $\tau_e$ in~\eqref{eq:tau_edge_phys} reflect real physical ITU-T~G.652.D fibre propagation ($n_g=1.4682$, duct factor $\eta_{\mathrm{duct}}=1.25$)~\cite{ref_itut_g652d}, IEEE~802.3 serialisation~\cite{ref_ieee8023}, and RFC~8239 switch fabric delay~\cite{ref_rfc8239}:
+\begin{align}
+\label{eq:rules_aligned}
+r_{v,i}^{\mathrm{align}}(t) &= \mathbf{1}\{v \in \mathcal{V}_i(t)\}\!\left(1 + \sum_{d=1}^{D_{v,i}(t)} \popcount(\kappa_d)\right), \\
+\label{eq:tau_edge_phys}
+\tau_e &= \frac{\eta_{\mathrm{duct}} d_e}{c / n_g} + \frac{L_{\mathrm{wire}}}{R_{\mathrm{link},e}} + \tau_{\mathrm{fabric}} + \tau_{\mathrm{queue},e}.
+\end{align}
 
-\begin{algorithm}[t]
-\caption{$W$-Bit Dyadic CIDR Prefix Compiler}
+Algorithm~\ref{alg:cidr_compiler} executes Make-Before-Break compilation at each switch: new generation rules stamped with $\mathrm{cookie}_m$ are inserted and synchronised via an OpenFlow barrier before stale rules ($\mathrm{cookie}_{m-1}$) are deleted, ensuring zero packet loss during rule transitions. Theorem~\ref{thm:sdn_pruning_cidr} establishes three key topological guarantees: Bx-SDN beats edge-only pruning and avoids $\Theta(|\mathcal{A}_i|)$ VLAN head-end blow-up across any graph; hub TCAM consumption depends strictly on local switch out-degree rather than total network diameter; and campus adaptation remains completely decoupled from slow remote WAN round-trip delays.
+
+\begin{algorithm}[!t]
+\scriptsize
+\DontPrintSemicolon
+\SetAlgoLined
+\caption{Make-Before-Break $W$-Bit Dyadic CIDR Compiler}
 \label{alg:cidr_compiler}
-\footnotesize
-\KwIn{Base group $G_{\mathrm{base}}$ ($W \in \{32,128\}$), switch $v$, child demands $\{k_c^{\max}\}_{c\in\mathrm{child}(v)}$, max layers $L_{\max}$.}
-\KwOut{OpenFlow~1.3 CIDR rules $\mathcal{R}_v$ and \texttt{OFPGT\_ALL} buckets.}
-$b \leftarrow \lceil \log_2(L_{\max}{+}1)\rceil$; $\mathcal{R}_v \leftarrow \emptyset$\;
-\ForEach{unique demand level $m \in \{k_c^{\max} : c \in \mathrm{child}(v)\}$}{
-    $x \leftarrow 0$; $r \leftarrow m + 1$\;
-    \While{$r > 0$}{
-        $p \leftarrow \lfloor \log_2(\min(r, x \mathbin{\&} (-x) \text{ if } x>0 \text{ else } 2^b)) \rfloor$\;
-        $P_{\mathrm{CIDR}} \leftarrow (G_{\mathrm{base}} \mid x) / (W - p)$\;
-        $\mathcal{P}_{\mathrm{out}} \leftarrow \{c \in \mathrm{child}(v) : k_c^{\max} \ge m\}$\;
-        Emit OpenFlow rule $P_{\mathrm{CIDR}} \to \texttt{OFPGT\_ALL}(\mathcal{P}_{\mathrm{out}})$ with egress rewrite $G_{\mathrm{dst}} \leftarrow G_{\mathrm{base}}$ at AP ports\;
-        $\mathcal{R}_v \leftarrow \mathcal{R}_v \cup \{P_{\mathrm{CIDR}}\}$\;
-        $x \leftarrow x + 2^p$; $r \leftarrow r - 2^p$\;
+\KwIn{Tree $\mathcal{T}_i(t_m)$, $\{k_{i,j}\}$, aligned $\Lambda_{\mathrm{base},i}$, $W{\in}\{32,128\}$, $\chi_{\mathrm{tx,cap},i}$.}
+Compute post-order $k_i^{\max}(v,t_m)$ and $k_i^{\mathrm{root}}(t_m)$ via~\eqref{eq:k_max_tree}\;
+\lIf{$\chi_{\mathrm{tx,cap},i}=1$}{signal $\min(L_{\max,i}, k_i^{\mathrm{root}}+k_{\mathrm{head},i})$ to $\mathrm{tx}_i$}
+$Q_i \leftarrow \lceil\log_2 \max(2, L_{\max,i})\rceil$; $\mathrm{mask}_{\mathrm{full}} \leftarrow 2^W - 1$\;
+\ForEach{switch $v \in \mathcal{V}_i(t_m)$}{
+    Add (\texttt{OFPFC\_ADD}, $\mathrm{cookie}_m$) base $\mathcal{M}_{i,0}$ rule to children/APs\;
+    Extract sorted $0 < \kappa_1 < \dots < \kappa_D = k_i^{\max}(v,t_m)$\;
+    \For{$d = 1$ \KwTo $D$}{
+        $\mathrm{off} \leftarrow 0$; $\mathcal{O}_d^{\mathrm{sw}} \leftarrow \{(v,w){\in}\mathcal{E}_i : k_i^{\max}(w)\ge\kappa_d\}$\;
+        $\mathcal{O}_d^{\mathrm{ap}} \leftarrow \{j{\in}\mathcal{A}_i : v_{\mathrm{eg}}(j)=v,\, k_{i,j}\ge\kappa_d\}$\;
+        \For{$q = Q_i$ \KwTo $0$}{
+            \If{$(\kappa_d \gg q) \mathbin{\&} 1 = 1$}{
+                $\mathrm{val} \leftarrow \Lambda_{\mathrm{base},i}{+}\mathrm{off}$; $\mathrm{mask} \leftarrow \mathrm{mask}_{\mathrm{full}}\oplus(2^q{-}1)$\;
+                Add priority $(1000{-}d)$ ($\mathrm{cookie}_m$) rule $(\mathcal{M}_{i,\mathrm{fec}}, \mathrm{val}/\mathrm{mask})$: $\mathcal{O}_d^{\mathrm{sw}}$ first, then $\mathcal{O}_d^{\mathrm{ap}}$ (\texttt{Set-Field} if $\chi_{\mathrm{rw},j}{=}1$)\;
+                $\mathrm{off} \leftarrow \mathrm{off} + 2^q$\;
+            }
+        }
     }
+    Issue barrier; \texttt{OFPFC\_DELETE} $\mathrm{cookie}_{m-1}$ on $(v,i)$\;
 }
-\Return $\mathcal{R}_v$ \tcp*{Rule count bounded via $\popcount$-dyadic split}
 \end{algorithm}
 
-\section{Zero-Calibration Multi-Standard 802.11 Airtime and MIMO Reclamation Model}
-
-\subsection{2-State CTMC Interference and \texttt{WMM AC\_VI} Multicast Airtime Budget}
-\blueprintbox{\textbf{Target Budget:} 0.45~pp. \textbf{Included:} \texttt{Lemma~2} offset-dependent CTMC residual-idle overlap; \texttt{Mode~A} TXOP vs.\ \texttt{Mode~B} EDCA \texttt{WMM~AC\_VI}; strictly $C_{\mathrm{cal}}=0$. \textbf{Pared Down:} Intermediate Laplace-transform algebra.}
-
-We model co-channel OBSS interference as an asynchronous two-state continuous-time Markov chain (CTMC) alternating between busy ($\mu^{-1}$) and idle ($\lambda^{-1}$) intervals~\cite{ref_bianchi}. Under \texttt{Lemma~2}, a multicast frame of duration $T_{\mathrm{mc}}$ experiences an offset-dependent residual-idle collision probability $p_{\mathrm{col}}(T_{\mathrm{mc}}, \lambda, \mu)$ determined strictly from observable MAC/PHY timing constants without empirical fitting ($C_{\mathrm{cal}} = 0$). Both \texttt{Mode~A} (bounded TXOP burst) and \texttt{Mode~B} (unmodified EDCA \texttt{WMM~AC\_VI} contention) share the AP airtime budget alongside background unicast traffic.
-
-\subsection{Markov Renewal-Reward Unicast Goodput, MIMO Amplification, and Baseline Dominance}
-\blueprintbox{\textbf{Target Budget:} 0.55~pp. \textbf{Included:} \textbf{Theorem~4} (\texttt{\textbackslash label\{thm:airtime\_mimo\_dominance\}}) unifying \texttt{Prop.~5}, \texttt{Prop.~8.2}, \texttt{Prop.~9}, \texttt{Cor.~4}, \texttt{Prop.~11}; $2(N_{\mathrm{retry}}{+}1)$-state Renewal-Reward A-MPDU goodput; 3D-SINR $(\mathrm{MCS}_u^*, N_{\mathrm{ss},u}^*)$ MIMO reclamation across 802.11a/n/ac/ax; \texttt{3GPP~TR~38.901} \& \texttt{ITU-R~P.1238} in 4~lines. \textbf{Deferred:} Full proof to \textbf{Appendix~S-D}.}
-
-Path losses and 3D SINR at UE~$u$ follow the indoor/enterprise \texttt{3GPP~TR~38.901} LOS/NLOS probability and \texttt{ITU-R~P.1238} floor-penetration models~\cite{ref_3gpp_38901,ref_itur_p1238}. While multicast transmits at a $1\times 1$ omnidirectional basic rate, reclaimed airtime feeds a $2(N_{\mathrm{retry}}{+}1)$-state Markov renewal-reward A-MPDU unicast process operating at each UE's optimal spatial-stream and modulation tuple $(\mathrm{MCS}_u^*, N_{\mathrm{ss},u}^*)$, formalized in Theorem~\ref{thm:airtime_mimo_dominance}.
-
-\begin{theorem}[Zero-Calibration Renewal-Reward MIMO Reclamation and Baseline Dominance]
-\label{thm:airtime_mimo_dominance}
-Under zero empirical calibration ($C_{\mathrm{cal}}=0$), let $\Delta \tau_{\mathrm{air}}$ denote the wireless multicast airtime reclaimed per AP by spatial parity pruning relative to worst-room FEC.
+\begin{theorem}[Upstream Pruning, Hub TCAM Bound, and WAN Decoupling]
+\label{thm:sdn_pruning_cidr}
+On any connected weighted digraph $\mathcal{G}=(\mathcal{V},\mathcal{E})$ under~\eqref{eq:k_max_tree}--\eqref{eq:tau_edge_phys} and Algorithm~\ref{alg:cidr_compiler}:
 \begin{enumerate}
-    \item \emph{MIMO Unicast Goodput Amplification:} Across IEEE~802.11a/n/ac/ax, reclaimed airtime converts into net unicast goodput $\Delta G_{\mathrm{uc}} = \Delta \tau_{\mathrm{air}} \sum_{u} w_u R_{\mathrm{RR}}(\mathrm{MCS}_u^*, N_{\mathrm{ss},u}^*, N_{\mathrm{retry}})$, amplifying throughput super-linearly with $N_{\mathrm{ss},u}^* \in \{1,\dots,4\}$.
-    \item \emph{Strict Pareto Exteriority:} The proposed wired-SDN \texttt{CG-QC} operating point lies strictly exterior to the Pareto frontier of non-SDN and legacy baselines: \texttt{N1*} (unprotected), \texttt{N2+} (Smart-Tx), \texttt{N4} (M2U), \texttt{N5a/b} (VLANs), \texttt{N6a/b} (NORM/Hyb-NACK), and \texttt{N7a/b} (Edge-SDN/FECFRAME) across dense AP regimes ($U \ge 10$).
+    \item \emph{Universal Pruning Dominance:} Total wired bandwidth obeys $R_{\mathrm{wired,tot}}^{\mathrm{SDN,coop}} \le R_{\mathrm{wired,tot}}^{\mathrm{SDN,vnf}} \le R_{\mathrm{wired,tot}}^{\mathrm{edge}} < R_{\mathrm{wired,tot}}^{\mathrm{ap\text{-}vlan}} = \Theta(|\mathcal{A}_i|)\,R_{\mathrm{wired,tot}}^{\mathrm{SDN,coop}}$ across all multi-AP topologies.
+    \item \emph{Scale-Free Hub TCAM Bound:} At switch $v \in \mathcal{V}_i(t)$ with active tree out-degree $\deg_{\mathrm{out}}^{\mathcal{T}_i}(v)$, aligned rules satisfy
+    \begin{align}
+    \label{eq:hub_tcam_bound}
+    r_{v,i}^{\mathrm{align}}(t) &\le 1 + \min\bigl(\deg_{\mathrm{out}}^{\mathcal{T}_i}(v), L_{\max,i}\bigr) \nonumber\\
+    &\qquad \times\bigl(\lfloor\log_2 L_{\max,i}\rfloor + 1\bigr),
+    \end{align}
+    independent of total switch count $|\mathcal{V}|$.
+    \item \emph{Campus vs.\ WAN RTT Decoupling:} Behind a wide-area path ($\tau_{\mathrm{nb},i} \ge 2\tau_{\mathrm{WAN}} \gg \tau_{\mathrm{ctrl,loc}}+\tau_{\mathrm{TCAM}}$), VNF-labelled ingress (or cooperative sender ingress with $k_{\mathrm{head},i} \ge \Delta k_{\max,i}$) adapts within local campus time $\tau_{\mathrm{ctrl,loc}}+\tau_{\mathrm{TCAM}}$ ($0$ WAN deficit blocks vs.\ $\ge\lceil 2\tau_{\mathrm{WAN}}/T_{w,i}\rceil$ under sender-adaptive FEC or per-AP VLANs).
 \end{enumerate}
 \end{theorem}
 
 \begin{IEEEproof}[Proof Sketch]
-The $2(N_{\mathrm{retry}}{+}1)$-state Markov renewal-reward theorem expresses expected A-MPDU payload bits per cycle divided by expected cycle duration (including exponential backoff). Substituting the $1\times 1$ multicast vs.\ $N_{\mathrm{ss},u}^*$-stream unicast rate ratio yields the amplification law, and direct dominance over \texttt{N1*}--\texttt{N7a/b} holds whenever spatial loss heterogeneity exceeds zero. Full proof is in Appendix~S-D.
+Descendant inclusion $\operatorname{Desc}_i(v) \subseteq \operatorname{Desc}_i(u)$ enforces post-order monotonicity $k_i^{\max}(v) \le k_i^{\max}(u)$, while cooperative sender ingress strips surplus parity at $\mathrm{tx}_i$. At most $\min(\deg_{\mathrm{out}}^{\mathcal{T}_i}(v), L_{\max,i})$ thresholds exist at switch $v$, each compiling into $\popcount(\kappa_d) \le \lfloor\log_2 L_{\max,i}\rfloor+1$ prefixes, and local campus FlowMod updates decouple local burst recovery from remote sender RTTs (Appendix~S-C).
 \end{IEEEproof}
+
+While Section~IV governs wired layer selection and tree compilation, quantifying how saved wired parity translates into wireless unicast capacity requires a physically accurate IEEE~802.11 PHY/MAC and indoor propagation model, which is formulated next in Section~V.
+
+\section{Analytical Multi-Standard IEEE~802.11 Airtime and MIMO Reclamation Model}
+
+Rather than relying on empirical curve fitting, Bx-SDN models wireless capacity directly from observable IEEE~802.11 PHY/MAC timings and 3D propagation standards in four linked stages: (1)~per-PPDU airtime and CTMC interference overlap; (2)~WMM~AC-VI multicast TXOP bursting versus AC-BE contention to isolate residual unicast airtime; (3)~3D multi-floor indoor SINR and dynamic MIMO $(m_u^\star, n_{\mathrm{ss},u}^\star)$ link adaptation; and (4)~an embedded Markov renewal-reward model of aggregated unicast goodput against benchmark baselines.
+
+\subsection{Multi-Standard Framing, 2-State CTMC Interference, and WMM~AC-VI Airtime Budget}
+
+Across IEEE~802.11 PHY generations $\psi \in \{\mathrm{11a},\mathrm{11n},\mathrm{11ac},\mathrm{11ax}\}$~\cite{ref_80211_2020,ref_80211n,ref_80211ac,ref_80211ax} (with legacy OFDM symbol duration $\tau_{\mathrm{sym}}=4.0\,\mu\text{s}$ and High-Efficiency symbol duration $\tau_{\mathrm{sym}}^{\mathrm{HE}}=13.6\,\mu\text{s}$), transmitting $L_{\mathrm{psdu}}$ payload bits at PHY rate $R_{\mathrm{phy}}$ with preamble $\tau_{\mathrm{pre}}^{(\psi)}(n_{\mathrm{ss}})$ takes duration $\tau_{\mathrm{ppdu}}^{(\psi)}$~\eqref{eq:ppdu_gen}. External co-channel interference is modelled as a two-state continuous-time Markov chain (CTMC) with transition rate sum $\nu_c = \lambda_{\mathrm{on},c} + \mu_{\mathrm{off},c}$ ($\lambda_{\mathrm{on},c} = 1/\bar{T}_{\mathrm{off},c}$, $\mu_{\mathrm{off},c} = 1/\bar{T}_{\mathrm{on},c}$) and duty cycle $d_{\mathrm{int},c} = \lambda_{\mathrm{on},c}/\nu_c$. For an AP starting transmission under either unconditioned initiation ($\chi_{\mathrm{CCA},j}=0$) or carrier-sensed backoff ($\chi_{\mathrm{CCA},j}=1$), the probability that a subsequent segment of duration $\tau_{\mathrm{seg}}$ at guard offset $\Delta t$ overlaps an interferer $\mathrm{ON}$ burst is given by~\eqref{eq:p_ov_offset}:
+\begin{align}
+\label{eq:ppdu_gen}
+\tau_{\mathrm{ppdu}}^{(\psi)}(L_{\mathrm{psdu}}, R_{\mathrm{phy}}) &= \tau_{\mathrm{pre}}^{(\psi)} + \tau_{\mathrm{ext}} \nonumber\\
+&\quad + \tau_{\mathrm{sym}}^{(\psi)} \left\lceil \frac{S_{\mathrm{srv}}^{(\psi)} + L_{\mathrm{psdu}} + S_{\mathrm{tail}}^{(\psi)}}{R_{\mathrm{phy}} \tau_{\mathrm{sym}}^{(\psi)}} \right\rceil, \\
+\label{eq:p_ov_offset}
+P_{\mathrm{ov}}(\tau_{\mathrm{seg}};\Delta t,\chi_{\mathrm{CCA},j}) &= 1 - \bigl[(1{-}d_{\mathrm{int},c}) \nonumber\\
+&\quad + \chi_{\mathrm{CCA},j}d_{\mathrm{int},c}e^{-\nu_c\Delta t}\bigr]e^{-\tau_{\mathrm{seg}}/\bar{T}_{\mathrm{off},c}}.
+\end{align}
+
+On the medium, DSCP~32 marking schedules multicast frames into WMM~AC-VI, enabling contiguous TXOP bursts ($\mathrm{TXOP}_{\mathrm{VI}}=3.008\text{~ms}$) of $N_{\mathrm{burst},j'}$ frames separated solely by $\tau_{\mathrm{SIFS}}$, whereas standard best-effort queueing (AC-BE) incurs full AIFS plus random backoff per frame:
+\begin{equation}
+\label{eq:tau_mac_mc}
+\tau_{\mathrm{mac,mc},j'} =
+\begin{cases}
+\tau_{\mathrm{SIFS}} + \dfrac{\tau_{\mathrm{AIFS},j'} - \tau_{\mathrm{SIFS}}}{N_{\mathrm{burst},j'}}, & \text{AC-VI TXOP}, \\
+\tau_{\mathrm{AIFS},j'} + (CW_{\min,j'}/2)\sigma, & \text{AC-BE}.
+\end{cases}
+\end{equation}
+Applying Bianchi-style channel deferral operators $(\tilde{\tau}_j, \tilde{\tau}_{\mathrm{idle},j})$~\cite{ref_bianchi} across the carrier-sense neighbourhood $\mathcal{N}_{\mathrm{cs}}(j)$, normalised channel time partitions exactly into CCA-deferred interference $\rho_{\mathrm{int},j} = \chi_{\mathrm{CCA},j}d_{\mathrm{int},c(j)}$, beacon administration $\rho_{\mathrm{admin},j}$~\eqref{eq:rho_int_admin}, tailored multicast occupancy $\rho_{\mathrm{mc},j}^{\mathrm{SDN}}(t)$~\eqref{eq:rho_mc_sdn}, event-triggered UDP feedback $\rho_{\mathrm{fb},j}^{\mathrm{ET}}(t)$~\eqref{eq:rho_fb_et} (combining clean heartbeat probability $1 - p_{\mathrm{trig},u}$ and triggered rate $p_{\mathrm{trig},u}$ over frame-exchange durations $\tau_{\mathrm{cycle}}$ and retry factor $\bar{M}_{\mathrm{fb},u}$), and residual co-channel unicast budget $\rho_{\mathrm{uc},j}(t)$~\eqref{eq:rho_uc}:
+\begin{align}
+\label{eq:rho_int_admin}
+\rho_{\mathrm{admin},j} &= \sum_{j'\in\mathcal{N}_{\mathrm{cs}}(j)} \frac{\tilde{\tau}_{\mathrm{idle},j}(\tau_{\mathrm{PIFS}}) + \tilde{\tau}_j(\tau_{\mathrm{bcn},j'})}{I_{b,j'}}, \\
+\label{eq:rho_mc_sdn}
+\rho_{\mathrm{mc},j}^{\mathrm{SDN}}(t) &= \sum_{j'\in\mathcal{N}_{\mathrm{mc}}(j)} \sum_{i\in\mathcal{S}_{j'}(t)} \frac{1}{T_{w,i}}\Bigl[K_{\mathrm{pkt},i}\tilde{\tau}_j(\tau_{\mathrm{src},i,j'}^{\mathrm{tot}}) \nonumber\\
+&\qquad\qquad\qquad + C_i(k_{i,j'})\tilde{\tau}_j(\tau_{\mathrm{fec},i,j'}^{\mathrm{tot}})\Bigr], \\
+\label{eq:rho_fb_et}
+\rho_{\mathrm{fb},j}^{\mathrm{ET}}(t) &= \sum_{j'\in\mathcal{N}_{\mathrm{mc}}(j)} \sum_{u\in\mathcal{U}_{j'}(t)} \pi_{\mathrm{fb},j'}\bar{M}_{\mathrm{fb},u} \nonumber\\
+&\quad \times \Bigl[\tfrac{(1{-}p_{\mathrm{trig},u})\tau_{\mathrm{cycle,hb},u}}{T_{\mathrm{fb},\max}} + \tfrac{p_{\mathrm{trig},u}\tau_{\mathrm{cycle,diag},u}}{T_{\mathrm{fb},\min}}\Bigr], \\
+\label{eq:rho_uc}
+\rho_{\mathrm{uc},j}(t) &= \max\bigl(0,\, 1{-}\rho_{\mathrm{int},j}{-}\rho_{\mathrm{admin},j}{-}\rho_{\mathrm{mc},j}^{\mathrm{SDN}}{-}\rho_{\mathrm{fb},j}^{\mathrm{ET}}\bigr),
+\end{align}
+where $\tau_{\mathrm{src},i,j'}^{\mathrm{tot}}=\tau_{\mathrm{src},i,j'}+\tau_{\mathrm{mac,mc},j'}$ and $\tau_{\mathrm{fec},i,j'}^{\mathrm{tot}}=\tau_{\mathrm{fec},i,j'}+\tau_{\mathrm{mac,mc},j'}$.
+
+\subsection{3D Enterprise Propagation, Dynamic MIMO Reclamation, and Protocol-Family Dominance}
+
+To anchor wireless erasure and link-rate distributions in realistic enterprise geometry, UEs move in three dimensions $\bm{x}_u(t)$ at slant distance $d_{3\mathrm{D},u,j}$ and floor separation $\Delta f_{u,j}$ relative to AP~$j$. Same-floor line-of-sight (LOS) probability follows the 3GPP~TR~38.901 \emph{InH-MixedOffice} specification~\cite{ref_3gpp_38901}~\eqref{eq:p_los_inh}, while inter-floor concrete slab attenuation follows ITU-R~P.1238~\cite{ref_itur_p1238}~\eqref{eq:floor_slab_loss}, combining with log-distance path loss~\eqref{eq:pl_3gpp}, spatially correlated Gudmundson shadow fading $S_{\mathrm{SF},u,j}$, and small-scale Nakagami-$m$ fading $G_{\mathrm{mp},u,j}$ ($m=3$ in LOS, $m=1$ in NLOS) in~\eqref{eq:gudmundson}. Roaming trajectories follow 3D Gauss--Markov kinematics $q_u \in \{v_u, \theta_u, \varphi_u\}$ with memory $\alpha_{\mathrm{GM}}=0.85$~\eqref{eq:gauss_markov}:
+\begin{align}
+\label{eq:p_los_inh}
+P_{\mathrm{LOS}}(d_{2\mathrm{D}}) &=
+\begin{cases}
+1, & d_{2\mathrm{D}} \le d_{\mathrm{bp},1}, \\
+e^{-(d_{2\mathrm{D}}-d_{\mathrm{bp},1})/\ell_1}, & d_{\mathrm{bp},1} < d_{2\mathrm{D}} < d_{\mathrm{bp},2}, \\
+c_{\mathrm{L}}e^{-(d_{2\mathrm{D}}-d_{\mathrm{bp},2})/\ell_2}, & d_{2\mathrm{D}} \ge d_{\mathrm{bp},2},
+\end{cases} \\
+\label{eq:floor_slab_loss}
+L_{\mathrm{fl}}(\Delta f) &= \mathbf{1}\{\Delta f{\ge}1\}\bigl(L_{\mathrm{fl},1}{+}\kappa_{\mathrm{fl}}(\Delta f{-}1)\bigr), \\
+\label{eq:pl_3gpp}
+PL_{\chi}(d_{3\mathrm{D}}) &= a_{\chi} + 10 n_{\chi}\log_{10}(d_{3\mathrm{D}}) + b_{\chi}\log_{10}(f_c), \\
+\label{eq:gudmundson}
+PL_{\mathrm{tot},u,j} &= \max(PL_{\mathrm{L}}, PL_{\chi}) + L_{\mathrm{fl}}(\Delta f_{u,j}) \nonumber\\
+&\quad + S_{\mathrm{SF},u,j} - 10\log_{10}(G_{\mathrm{mp},u,j}), \\
+\label{eq:gauss_markov}
+q_u^+ &= \alpha_{\mathrm{GM}}q_u(t) + (1{-}\alpha_{\mathrm{GM}})\bar{q}_u + \sqrt{1{-}\alpha_{\mathrm{GM}}^2}\,\xi_{q,u}(t),
+\end{align}
+where $q_u^+ = q_u(t{+}\Delta t_{\mathrm{mob}})$ and $\chi\in\{\mathrm{L},\mathrm{N}\}$.
+
+While groupcast traffic stays at $1\times 1$ unaggregated transmission for robust cell-edge coverage, co-hosted unicast STAs aggregate A-MPDUs up to $B \le B_{\mathrm{ampdu}}^{(\psi)}$~\cite{ref_ampdu} and jointly select optimal modulation-and-coding index and MIMO stream count $(m_u^\star, n_{\mathrm{ss},u}^\star)$~\eqref{eq:opt_mcs_nss} based on per-stream SINR $\Gamma_u(t;n_{\mathrm{ss}})$~\eqref{eq:sinr_mimo} (which incorporates power-splitting and channel-conditioning penalties $\kappa_{\mathrm{cond},u}$). Physically, this captures why near-AP LOS receivers exploit full spatial multiplexing ($n_{\mathrm{ss},u}^\star = N_{\mathrm{ss},\max}^{(\psi)}$) while distant NLOS edge receivers step down to $n_{\mathrm{ss},u}^\star = 1$ to preserve decoding margin. Tracking RTS, CTS, preamble, $B$-subframe payload, and Block-ACK survival across $N_{\mathrm{retry}}$ backoff stages via a $2(N_{\mathrm{retry}}+1)$-state embedded Markov renewal process with stationary law $\bm{\pi}$ yields active-medium unicast goodput $R_{\mathrm{eff},j}^{\mathrm{uc}}$~\eqref{eq:r_eff_markov} and its exact closed-form expression under carrier-sense initiation ($\chi_{\mathrm{CCA},j}=1$)~\eqref{eq:r_eff_closed}:
+\begin{align}
+\label{eq:sinr_mimo}
+\Gamma_u(t; n_{\mathrm{ss}}) &= \Gamma_{u,1}(t) - 10\log_{10}(n_{\mathrm{ss}}) - \kappa_{\mathrm{cond},u}(n_{\mathrm{ss}} - 1), \\
+\label{eq:opt_mcs_nss}
+(m_u^{\star}, n_{\mathrm{ss},u}^{\star}) &= \arg\max_{(m, n_{\mathrm{ss}})} R_{\mathrm{eff}}^{\mathrm{uc}}\bigl(\Gamma_u(t; n_{\mathrm{ss}}), m, \psi\bigr), \\
+\label{eq:r_eff_markov}
+R_{\mathrm{eff},j}^{\mathrm{uc}} &= \frac{\sum_{r=0}^{N_{\mathrm{retry}}} \bm{\pi}_r \mathbf{W}_r \bm{b}_{\mathrm{att}}}{\sum_{r=0}^{N_{\mathrm{retry}}} \bm{\pi}_r (\bm{\tau}_{\mathrm{wait},r} + \mathbf{W}_r \bm{\tau}_{\mathrm{tx}})}, \\
+\label{eq:r_eff_closed}
+R_{\mathrm{eff},j}^{\mathrm{uc}}\big|_{\chi_{\mathrm{CCA}}{=}1} &= \frac{b_{\mathrm{att},0}}{\tau_{\mathrm{idle,eff}} + \tau_{\mathrm{tx},0} + \bar{W}_{\mathrm{uc}}\tau_{\mathrm{slot,eff}}}.
+\end{align}
+
+To benchmark Bx-SDN fairly against non-SDN FEC schemes across all AP-epoch pairs $\Omega_i = \{(j,m)\}$, define three rigorous static and end-to-end envelopes: (i)~\emph{Oracle Static FEC} $r_{i,\mathrm{static}}^\star$~\eqref{eq:r_oracle_static}, the minimum fixed repair level guaranteeing SLA compliance in the worst cell and epoch; (ii)~\emph{Airtime-Matched Static FEC} $r_{i,\mathrm{static}}^{\mathrm{eq}}$~\eqref{eq:r_eq_static}, the highest static parity level consuming no more airtime than Bx-SDN; and (iii)~\emph{Sender-Adaptive FEC} $r_i^{\mathrm{e2e}}(t_m)$~\eqref{eq:r_e2e}, an idealised cooperative sender adapting over time to the worst active AP over legacy IGMP-snooping switches:
+\begin{align}
+\label{eq:r_oracle_static}
+r_{i,\mathrm{static}}^{\star} &= \max_{(j,m)\in\Omega_i} r_{i,j}^{\mathrm{req}}(t_m), \\
+\label{eq:r_eq_static}
+r_{i,\mathrm{static}}^{\mathrm{eq}} &= \max\bigl\{ r \in \mathbb{Z}_{\ge 0} : \bar{\rho}_{\mathrm{mc},i}^{\mathrm{static}}(r) \le \bar{\rho}_{\mathrm{tot},i}^{\mathrm{SDN}} \bigr\}, \\
+\label{eq:r_e2e}
+r_i^{\mathrm{e2e}}(t_m) &= \max_{j \in \mathcal{A}_i(t_m)} C_i\bigl(k_{i,j}^{\mathrm{CG}}(t_m)\bigr).
+\end{align}
+
+Theorem~\ref{thm:airtime_mimo_dominance} establishes that every microsecond of wireless multicast airtime reclaimed by Bx-SDN amplifies unicast goodput in proportion to high-efficiency MIMO rates, places the system strictly outside the achievable static Pareto frontier, and holds controller epoch runtime constant in UE population size.
+
+\begin{theorem}[Analytical MIMO Reclamation, Pareto Exteriority, and $O(1)$ Compute]
+\label{thm:airtime_mimo_dominance}
+Under the observable-timing wireless model~\eqref{eq:ppdu_gen}--\eqref{eq:r_e2e}:
+\begin{enumerate}
+    \item \emph{MIMO Unicast Amplification:} Reclaimed airtime $\Delta\rho_{\mathrm{mc}} = (\rho_{\mathrm{mc},j}^{\mathrm{base}} - \rho_{\mathrm{mc},j}^{\mathrm{SDN}}) - \rho_{\mathrm{fb},j}^{\mathrm{ET}} > 0$ amplifies co-hosted unicast goodput according to
+    \begin{equation}
+    \label{eq:delta_bw_psi}
+    \Delta BW_{\mathrm{uc}}(\psi) = \Delta\rho_{\mathrm{mc}}\, \bar{R}_{\mathrm{eff}}^{\mathrm{uc}}(\psi),
+    \end{equation}
+    stepping down $n_{\mathrm{ss},u}^{\star}\to 1$ at NLOS cell edges while exploiting $n_{\mathrm{ss},u}^{\star}\to N_{\mathrm{ss},\max}^{(\psi)}$ in high-SINR LOS zones.
+    \item \emph{Strict Pareto Exteriority Over Protocol Families:} Under heterogeneous cell losses ($\min r_{i,j}^{\mathrm{req}} < \max r_{i,j}^{\mathrm{req}}$), Bx-SDN lies strictly exterior to the static Pareto frontier (strictly beating $r_{i,\mathrm{static}}^{\star}$ in unicast goodput while airtime-matched $r_{i,\mathrm{static}}^{\mathrm{eq}}$ breaches SLA) and dominates sender-adaptive FEC, in-AP M2U ($U{>}15$), per-layer/per-AP 802.1Q VLANs, coded multicast NACK (NORM) and hybrid unicast NACK-ARQ ($U{>}N_{\mathrm{UE}}^{\mathrm{cross}}$), and IEEE~802.11aa GCR.
+    \item \emph{$O(1)$-UE Controller Complexity:} Under cohort sub-sampling~\eqref{eq:pi_fb_cap}, total per-epoch controller complexity
+    \begin{align}
+    \label{eq:t_ctrl_scale}
+    \mathcal{T}_{\mathrm{ctrl}} &= O\bigl(S A K_{\mathrm{target}}\log K_{\mathrm{target}} + A_{\mathrm{dom}}\bar{P}_{\mathcal{D}} L_{\max} A_{\max} \nonumber\\
+    &\qquad + |\mathcal{E}| + |\mathcal{V}|\log|\mathcal{V}| + S(|\mathcal{E}|+A\log L_{\max})\bigr)
+    \end{align}
+    is strictly $O(1)$ in total UE count $|\mathcal{U}|$ and scales linearly in $(S, A)$.
+\end{enumerate}
+\end{theorem}
+
+\begin{IEEEproof}[Proof Sketch]
+Part~1 applies the Markov renewal-reward theorem to $2\times 2$ CTMC segment survival operators as aggregated payload capacity $n_{\mathrm{ss},u}^{\star} B_{\mathrm{ampdu}}^{(\psi)}$ scales across Wi-Fi generations. Part~2 contrasts per-AP spatial pruning against the static partition at $r_{i,\mathrm{static}}^{\star}$, IGMP spatial waste under sender-adaptive FEC, $O(N_{\mathrm{UE}})$ NACK/GCR saturation, and $(1+N_{\mathrm{UR}})$ repetition inflation. Part~3 sums stage costs under the $K_{\mathrm{target}}$ per-AP report cap (Appendix~S-D).
+\end{IEEEproof}
+
+Grounded in the analytical performance bounds established across Sections~III--V, Section~VI next evaluates Bx-SDN numerically across codec operating regimes, multi-standard MIMO Pareto frontiers, and large-scale wired graph topologies.
 
 \section{Analytical and Numerical Parametric Evaluation}
 
-\subsection{Ubiquitous UDP Service Archetypes}
-\blueprintbox{\textbf{Target Budget:} 0.30~pp. \textbf{Included:} \textbf{Table~II} (\texttt{\textbackslash label\{tab:service\_archetypes\}}) detailing Video, Digital Twin, V2X, and Bulk/AI Push parameters. \textbf{Pared Down:} Audio-only voice codec table.}
+\subsection{Ubiquitous UDP Multicast Service Archetypes}
 
-Table~\ref{tab:service_archetypes} specifies four representative ubiquitous UDP multicast archetypes used across our numerical and NS-3 evaluations: 4K/HD live video, industrial Digital Twin telemetry, vehicular V2X safety beacons, and Bulk/AI model weight pushes.
+To assess Bx-SDN across realistic enterprise workloads rather than a single traffic class, Table~\ref{tab:service_archetypes} defines four representative UDP multicast service archetypes: high-frequency industrial Digital Twin state synchronisation ($128\text{~B}$ payloads, $\epsilon \le 10^{-4}$), vehicular V2X LiDAR/safety beacons ($64\text{--}256\text{~B}$, $\epsilon \le 10^{-3}$), variable-bit-rate Live HD video ($200\text{--}1{,}400\text{~B}$, $\epsilon \le 10^{-3}$), and high-throughput Bulk/AI model carousels ($1{,}400\text{~B}$ with $>255$ symbols per block, $\epsilon \le 10^{-5}$). Small fixed-size telemetry streams trigger coalesced $\mathrm{RS}_{256}$ packing ($m_{\mathrm{pack}} \in \{5, 10\}$), VBR video exercises symbol chunking with dynamic real-time codec selection, and bulk carousels invoke RaptorQ directly to avoid Galois-field sub-block splitting.
 
-\begin{table}[t]
+\begin{table}[!t]
 \centering
 \scriptsize
-\setlength{\tabcolsep}{3.5pt}
-\caption{Ubiquitous UDP Multicast Service Archetypes}
+\setlength{\tabcolsep}{2.8pt}
+\caption{Representative Ubiquitous UDP Multicast Service Archetype Parameters}
 \label{tab:service_archetypes}
-\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.21\columnwidth}>{\raggedright\arraybackslash}p{0.17\columnwidth}>{\raggedright\arraybackslash}p{0.15\columnwidth}>{\raggedright\arraybackslash}p{0.15\columnwidth}>{\raggedright\arraybackslash}p{0.17\columnwidth}@{}}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.20\columnwidth}>{\raggedright\arraybackslash}p{0.19\columnwidth}>{\raggedright\arraybackslash}p{0.13\columnwidth}>{\raggedright\arraybackslash}p{0.13\columnwidth}>{\raggedright\arraybackslash}p{0.24\columnwidth}@{}}
 \toprule
 \textbf{Archetype} & \textbf{Payload (B)} & \textbf{Rate (Mbps)} & \textbf{Target SLA} & \textbf{Codec Regime} \\
 \midrule
-Live Video & 1200 (VBR) & 4.0--15.0 & $\epsilon \le 10^{-3}$ & \texttt{RS\_256} / \texttt{VBR-3} \\
-Digital Twin & 128--256 & 0.5--2.0 & $\epsilon \le 10^{-4}$ & \texttt{RaptorQ} \\
-V2X Beacons & 64--300 & 0.1--1.0 & $\tau \le 20$~ms & \texttt{RaptorQ} / \texttt{AUTO} \\
-Bulk / AI Push & 1400 & 10.0--15.0 & $\epsilon \le 10^{-5}$ & \texttt{RS\_256} \\
+Digital Twin & $128$ & $0.5\text{--}2.0$ & $\epsilon \le 10^{-4}$ & $\mathrm{RS}_{256}$ + Coal.\ ($m_{\mathrm{pack}}{=}10$) \\
+V2X LiDAR & $64\text{--}256$ & $0.1\text{--}1.0$ & $\epsilon \le 10^{-3}$ & $\mathrm{RS}_{256}$ + Coal.\ ($m_{\mathrm{pack}}{=}5$) \\
+Live HD Video & $200\text{--}1400$ VBR & $4.0\text{--}15.0$ & $\epsilon \le 10^{-3}$ & Dynamic ($\mathrm{RS}_{256}$/RQ) + Chunking \\
+Bulk / AI Carousel & $1400$ ($K_{\mathrm{sym}}{>}255$) & $10.0\text{--}15.0$ & $\epsilon \le 10^{-5}$ & RaptorQ \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-\subsection{Codec Phase Matrix, Coalescing Latency, and Option~B Zero-TCAM Switching}
-\blueprintbox{\textbf{Target Budget:} 0.45~pp. \textbf{Included:} \textbf{Fig.~3} (\texttt{\textbackslash label\{fig:codec\_phase\_vbr3\_optb\}}) synthesizing \texttt{RS\_256} vs.\ \texttt{RaptorQ} $(1..1500\text{~B}\times 0.1..15{,}000\text{~Kbps})$ phase boundary, \texttt{VBR-3} + $p_{50}{=}\tau_{\mathrm{wire}}/p_{99}$ pass-through latency, and \texttt{Option~B} live switching (from \texttt{fig\_v3\_1/2/3/4}). \textbf{Pared Down:} \texttt{LDPC}/\texttt{XOR\_2D} curves.}
+\subsection{Codec Phase Matrix, Coalescing Latency, and Real-Time FEC Selection}
 
-Fig.~\ref{fig:codec_phase_vbr3_optb} maps the operational phase boundary between \texttt{RS\_256} and \texttt{RaptorQ}, demonstrating \texttt{VBR-3} symbol efficiency and zero-TCAM \texttt{Option~B} switching transitions.
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.93\textwidth]{figures/fig_j1_3_codec_coalescing_optionb.pdf}
+\caption{Dual-codec phase boundary ($\mathrm{RS}_{256}$ vs.\ RaptorQ across payload size and source rate), fixed-symbol chunking systematic pass-through latency ($p_{50}=\tau_{\mathrm{wire}}=5\text{~ms}$), and zero-TCAM real-time dual-codec selection.}
+\label{fig:codec_phase_chunk_dyn}
+\end{figure*}
 
-\begin{figure}[t]
-\figplaceholder{3.6cm}{Fig.~3: Dual-Codec Phase Matrix, \texttt{VBR-3} Latency, and \texttt{Option~B} Switching}{%
-\textbf{Placeholder Spec (\texttt{\textbackslash label\{fig:codec\_phase\_vbr3\_optb\}}):} Multi-panel figure (consolidated from \texttt{fig\_v3\_1/2/3/4}): (a)~$1..1500\text{~B} \times 0.1..15{,}000\text{~Kbps}$ \texttt{RS\_256} vs.\ \texttt{RaptorQ} optimal phase boundary; (b)~\texttt{VBR-3} coalescing overhead vs.\ $p_{50}=\tau_{\mathrm{wire}}$ and $p_{99}$ systematic pass-through latency; (c)~Live \texttt{Option~B} \texttt{AUTO} EWMA and \texttt{HARD\_RS\_256}/\texttt{HARD\_RQ} transitions with $\Delta\mathrm{TCAM}=0$.}
-\caption{Dual-codec phase boundary (\texttt{RS\_256} vs.\ \texttt{RaptorQ}), \texttt{VBR-3} systematic latency, and zero-TCAM \texttt{Option~B} switching.}
-\label{fig:codec_phase_vbr3_optb}
-\end{figure}
+Fig.~\ref{fig:codec_phase_chunk_dyn} validates Theorem~\ref{thm:codec_sizing} across the full two-dimensional service space. In Fig.~\ref{fig:codec_phase_chunk_dyn}(a), sweeping application payload size $L_{\mathrm{app}} \in [1, 1500]\text{~B}$ and source rate $R_{\mathrm{src}}$ up to $15\text{ Mbps}$ reveals a sharp operational phase boundary governed by $K_{\mathrm{cross}}^{\mathrm{CPU}}$ and the $N_{\max}^{\mathrm{RS}}=255$ ceiling. Below the CPU crossover ($921.6\text{ Kbps}$ at $L_{\mathrm{app}}=128\text{~B}$, rising to $6.59\text{ Mbps}$ at $L_{\mathrm{app}}=1{,}400\text{~B}$), single-block $\mathrm{RS}_{256}$ achieves deterministic MDS decoding at lower compute cost than RaptorQ; furthermore, packing $m_{\mathrm{pack}} \le 12$ small symbols per repair frame extends single-block $\mathrm{RS}_{256}$ feasibility upward while cutting FEC airtime by $32.9\%$ on Digital Twin telemetry and $36.4\%$ on V2X LiDAR beacons. Above the boundary, RaptorQ preserves unified block decoding without sub-block failure amplification.
+
+Fig.~\ref{fig:codec_phase_chunk_dyn}(b) contrasts latency distributions across block windows $T_{\mathrm{blk}} \in [25, 250]\text{~ms}$. Because unchunked systematic frames bypass the FEC encoder buffer immediately, median ADU delivery remains invariant at the wired pass-through floor ($p_{50} = \tau_{\mathrm{wire}} = 5\text{~ms}$), whereas non-systematic decoding inflates $p_{99}$ latency up to $253.7\text{~ms}$ at $T_{\mathrm{blk}}=250\text{~ms}$ (exceeding the $D_{\max}=250\text{~ms}$ target ceiling while systematic pass-through meets it at $225.0\text{~ms}$). Fig.~\ref{fig:codec_phase_chunk_dyn}(c) tracks a multi-epoch live source rate transient crossing the phase boundary: real-time dual-codec selection flips the 2-bit \texttt{codec\_id} cleanly into RaptorQ during high-rate bursts and reverts to $\mathrm{RS}_{256}$ afterward, reducing cumulative composite cost to $131.54$ compared with $145.77$ for fixed RaptorQ and $155.35$ for fixed $\mathrm{RS}_{256}$ with zero OpenFlow TCAM modifications.
 
 \subsection{Multi-Standard MIMO Scaling and Protocol-Family Benchmarks}
-\blueprintbox{\textbf{Target Budget:} 0.50~pp. \textbf{Included:} \textbf{Fig.~4} (\texttt{\textbackslash label\{fig:mimo\_pareto\_baselines\}}) showing 802.11a--802.11ax $4{\times}4$ MIMO reclamation, 0\%--85\% Static Pareto frontier (\texttt{Oracle Static x*\%} vs.\ \texttt{Airtime-Eq x\_eq\%}), \texttt{N2+} temporal vs.\ \texttt{SDN} spatial split, and \texttt{N4}, \texttt{N6a/b}, \texttt{N7a/b} crossover/failure (from \texttt{fig\_v3\_4/5/6/8}). \textbf{Cut:} Arbitrary ``Static 40\%'' baseline.}
 
-Fig.~\ref{fig:mimo_pareto_baselines} contrasts multi-standard MIMO unicast reclamation and establishes strict Pareto dominance over self-calibrated static (\texttt{Oracle Static x*\%}, \texttt{Airtime-Eq x\_eq\%}) and end-to-end/non-SDN protocol families.
-
-\begin{figure}[t]
-\figplaceholder{3.6cm}{Fig.~4: Multi-Standard MIMO Scaling and Protocol-Family Pareto Benchmarks}{%
-\textbf{Placeholder Spec (\texttt{\textbackslash label\{fig:mimo\_pareto\_baselines\}}):} Multi-panel figure (from \texttt{fig\_v3\_4/5/6/8}): (a)~802.11a/n/ac/ax $4{\times}4$ per-UE MIMO unicast goodput reclamation; (b)~0\%--85\% Static Pareto frontier comparing \texttt{Oracle Static x*\%} and \texttt{Airtime-Eq x\_eq\%} against SDN; (c)~\texttt{N2+} temporal vs.\ SDN spatial pruning split; (d)~\texttt{N4} M2U, \texttt{N6a/b} NORM/Hyb-NACK, and \texttt{N7a/b} crossover/failure curves.}
-\caption{Multi-standard 802.11a--ax MIMO unicast reclamation and Pareto dominance over static, M2U, NORM/NACK, and edge baselines.}
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.82\textwidth]{figures/fig_j1_4_mimo_pareto_protocol_families.pdf}
+\caption{Multi-standard IEEE~802.11a/n/ac/ax MIMO unicast reclamation, 0\%--85\% static Pareto frontier (Oracle Static FEC $x^{\star}\%$ vs.\ Airtime-Matched Static FEC $x_{\mathrm{eq}}\%$), temporal-versus-spatial decomposition (Sender-Adaptive FEC vs.\ Bx-SDN), and audience scaling against legacy M2U, NORM/Hybrid-NACK, and GCR-BA.}
 \label{fig:mimo_pareto_baselines}
-\end{figure}
+\end{figure*}
+
+Fig.~\ref{fig:mimo_pareto_baselines} quantifies wireless unicast reclamation across PHY standards and legacy protocol families. In Fig.~\ref{fig:mimo_pareto_baselines}(a), dynamic $(m_u^\star, n_{\mathrm{ss},u}^\star)$ link adaptation translates reclaimed multicast airtime smoothly across Wi-Fi generations: Bx-SDN raises residual unicast goodput from $9.69\text{ Mbps}$ (vs.\ $4.79\text{ Mbps}$ Oracle Static FEC) on IEEE~802.11a $1\times 1$ to $59.85\text{ Mbps}$ on 802.11n $2\times 2$, $74.67\text{ Mbps}$ on 802.11ac $2\times 2$, and $207.08\text{ Mbps}$ on 802.11ax $4\times 4$ (compared with $180.49\text{ Mbps}$ for Oracle Static FEC, a $+26.6\text{ Mbps}$ gain), while In-AP M2U collapses to $0\text{ Mbps}$ across all standards under dense cohorts.
+
+Fig.~\ref{fig:mimo_pareto_baselines}(b) plots the complete $0\%\text{--}85\%$ static parity Pareto curve on IEEE~802.11ax $4\times 4$ against the $10^{-3}$ block-failure SLA. Bx-SDN ($207.08\text{ Mbps}$, worst $P_{\mathrm{blk}} = 9.96\times 10^{-4}$) lies strictly exterior to the static frontier: matching Bx-SDN's wireless SLA forces Oracle Static FEC down to $180.49\text{ Mbps}$, whereas matching Bx-SDN's airtime occupancy via Airtime-Matched Static FEC ($207.50\text{ Mbps}$) suffers a catastrophic $57.16\%$ worst-cell block failure rate. Fig.~\ref{fig:mimo_pareto_baselines}(c) separates temporal and spatial adaptation gains: on 802.11ax $4\times 4$, temporal adaptation alone (Sender-Adaptive FEC) moves from Oracle Static $180.49$ to $192.14\text{ Mbps}$ ($+11.65\text{ Mbps}$), while per-AP spatial pruning in Bx-SDN contributes an additional $+14.94\text{ Mbps}$ to reach $207.08\text{ Mbps}$ (and similarly $48.94 \to 53.74 \to 59.85\text{ Mbps}$ on 802.11n $2\times 2$). Finally, Fig.~\ref{fig:mimo_pareto_baselines}(d) varies audience size $N_{\mathrm{UE}} \in [2, 120]$ on 802.11ax $4\times 4$: while Hybrid Unicast NACK and In-AP M2U enjoy slightly higher free airtime for tiny pairs ($N_{\mathrm{UE}}=2$), Bx-SDN overtakes Hybrid Unicast NACK cleanly beyond $U \approx 6.5$~UEs, whereas In-AP M2U collapses completely to $0\text{ Mbps}$ by $U=30$ and IEEE~802.11aa GCR-BA collapses to $0\text{ Mbps}$ by $U=120$ while Bx-SDN holds $182.8\text{ Mbps}$.
 
 \subsection{IEEE/Topology-Zoo Wired Networks, 1{,}000-Graph Monte Carlo, and $O(1)$ Controller Scalability}
-\blueprintbox{\textbf{Target Budget:} 0.50~pp. \textbf{Included:} \textbf{Fig.~5} (\texttt{\textbackslash label\{fig:topology\_zoo\_mc\_ctrl\}}) covering 6~IEEE/Topology-Zoo networks (\texttt{TIA-942}, \texttt{Clos}, \texttt{Abilene}, \texttt{NSFNET}, \texttt{COST239}, \texttt{G\'EANT}) + 1{,}000~Waxman/BA graphs with \texttt{ITU-T~G.652.D} WAN decoupling + timed $O(1)$-UE controller compute ($A{\le}256, U{\le}12{,}800$) (from \texttt{fig\_v3\_7/8}).}
 
-Fig.~\ref{fig:topology_zoo_mc_ctrl} evaluates wired core savings across six canonical topologies (\texttt{TIA-942}~\cite{ref_tia942}, \texttt{Clos}~\cite{ref_clos}, \texttt{Abilene}, \texttt{NSFNET}, \texttt{COST239}, \texttt{G\'EANT}~\cite{ref_topozoo}), 1{,}000~Waxman/Barab\'asi--Albert random graphs~\cite{ref_waxman,ref_ba} with \texttt{ITU-T~G.652.D} propagation~\cite{ref_itut_g652d}, and empirical $O(1)$-per-UE controller compute scaling up to $A=256$~APs and $U=12{,}800$~UEs.
-
-\begin{figure}[t]
-\figplaceholder{3.4cm}{Fig.~5: Topology-Zoo Networks, 1{,}000-Graph Monte Carlo, and Controller Scaling}{%
-\textbf{Placeholder Spec (\texttt{\textbackslash label\{fig:topology\_zoo\_mc\_ctrl\}}):} Three-panel figure (from \texttt{fig\_v3\_7/8}): (a)~Core bandwidth \& TCAM savings across \texttt{TIA-942}, \texttt{Clos}, \texttt{Abilene}, \texttt{NSFNET}, \texttt{COST239}, and \texttt{G\'EANT}; (b)~1{,}000-graph Waxman/BA Monte Carlo CDF with \texttt{ITU-T~G.652.D} WAN decoupling; (c)~Timed controller execution latency showing $O(1)$-UE scaling up to $A{=}256$, $U{=}12{,}800$.}
-\caption{Wired savings across six Topology-Zoo/IEEE graphs, 1{,}000-graph Monte Carlo evaluation, and $O(1)$-UE controller scalability.}
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.86\textwidth]{figures/fig_j1_5_topologies_mc_controller_scale.pdf}
+\caption{Wired fabric load savings across six Topology-Zoo and IEEE benchmark graphs, 1{,}000-graph Monte Carlo core-pruning savings distribution, and empirical $O(1)$-UE controller execution time up to $A=256$~APs and $U=12{,}800$~UEs.}
 \label{fig:topology_zoo_mc_ctrl}
-\end{figure}
+\end{figure*}
 
-\section{Full-Stack NS-3 Simulation and Physical Hardware Demonstrator}
+Fig.~\ref{fig:topology_zoo_mc_ctrl} demonstrates Theorem~\ref{thm:sdn_pruning_cidr} and Theorem~\ref{thm:airtime_mimo_dominance}'s controller scalability bounds across large wired backbones. Across six canonical enterprise, data-centre, and wide-area topologies---TIA-942~\cite{ref_tia942}, Clos~\cite{ref_clos}, COST239~\cite{ref_cost239}, G\'EANT~\cite{ref_topozoo}, NSFNET, and Abilene---Fig.~\ref{fig:topology_zoo_mc_ctrl}(a) confirms wired core load reductions of $21.0\%\text{--}26.9\%$ relative to edge-only dropping ($95.9\text{ vs.\ }131.1\text{ Mbps}$ on TIA-942; $146.6\text{ vs.\ }192.3\text{ Mbps}$ on G\'EANT), while avoiding the massive $140.0\text{--}401.8\text{ Mbps}$ per-AP static VLAN inflation. Furthermore, ITU-T~G.652.D link delays confirm campus reaction latencies $\le 0.04\text{ ms}$ compared with $12.01\text{--}23.91\text{ ms}$ WAN paths across Abilene and NSFNET, validating WAN decoupling. Across 1{,}000 random Waxman~\cite{ref_waxman}, Barab\'asi--Albert~\cite{ref_ba}, and perturbed campus hierarchies (Fig.~\ref{fig:topology_zoo_mc_ctrl}(b)), upstream pruning saves $26.75\%$ mean core load ($26.84\%$ median, $2.02\%$ IQR) with $100\%$ compliance against Theorem~\ref{thm:sdn_pruning_cidr}'s hub-degree TCAM bound (worst-case $11$ aligned rules versus $27$ exact rules). Fig.~\ref{fig:topology_zoo_mc_ctrl}(c) times the complete controller loop across scale: under $K_{\mathrm{target}}=30$ cohort sub-sampling at $A=64$~APs, compute runtime remains flat at $1.04\text{--}1.47\text{ ms}$ as $U$ climbs fifty-fold from $256$ to $12{,}800$~UEs, and reaches only $7.99\text{ ms}$ at $A=256, U=12{,}800$---well inside a $500\text{ ms}$ control epoch.
+
+\section{Full-Stack NS-3.40 Simulation and Physical Hardware Demonstrator}
+
+To confirm that Section~VI's analytical predictions hold under real packet headers, OpenFlow state synchronisation, TCP congestion control, and commodity Wi-Fi chipsets, Bx-SDN is next evaluated in packet-level NS-3.40 discrete-event simulations (Sections~VII-A to~VII-D) and on a 25-UE physical hardware testbed (Section~VII-E).
 
 \subsection{NS-3.40 OpenFlow~1.3 and 3D Two-Floor Enterprise Setup}
-\blueprintbox{\textbf{Target Budget:} 0.45~pp. \textbf{Included:} \textbf{Table~III} (\texttt{\textbackslash label\{tab:ns3\_setup\}}) specifying \texttt{BOFUSS} OpenFlow~1.3~\cite{ref_bofuss}, \texttt{GF(2\^{}8)} systematic codec, in-band ARP/LLDP/IGMP/UDP/TCP, \texttt{3GPP~TR~38.901} + \texttt{ITU-R~P.1238} 2-floor $70{\times}30{\times}7\text{~m}$ mesh, real OBSS 802.11n interference, $n{=}5$ seeds / 95\% Student-$t$ CIs.}
 
-Table~\ref{tab:ns3_setup} summarizes the full-stack NS-3.40 simulation environment integrating the \texttt{BOFUSS} OpenFlow~1.3 software switch~\cite{ref_bofuss}, real in-band control/data packets, and a 3D two-floor $70{\times}30{\times}7\text{~m}$ enterprise RF environment with $n=5$ independent random seeds and 95\% Student-$t$ confidence intervals.
+Table~\ref{tab:ns3_setup} and Fig.~\ref{fig:sim_topologies_and_3d_layout} specify the full-stack NS-3.40 environment integrating the BOFUSS OpenFlow~1.3 userspace switch~\cite{ref_bofuss,ref_ns3}. Every control and data byte---including ARP, LLDP topology discovery, IGMP reports, in-band UDP telemetry, TCP unicast streams, and real $\mathrm{GF}(2^8)$ encoded payloads encapsulated inside \texttt{AlFecPayloadHeader}---traverses a 7-switch TIA-942 wired fabric (Fig.~\ref{fig:sim_topologies_and_3d_layout}(a)) toward four ceiling APs (AP1--AP4) serving a two-floor $70{\times}30{\times}7\text{~m}$ enterprise wing (Fig.~\ref{fig:sim_topologies_and_3d_layout}(b)) modelled with 3GPP~TR~38.901 \emph{InH-MixedOffice} path loss, ITU-R~P.1238 slab attenuation, and OBSS IEEE~802.11n interferers. As mapped in Fig.~\ref{fig:sim_topologies_and_3d_layout}(c), heterogeneous UE clusters span $1\%$ to $>30\%$ pre-FEC loss while roaming UEs traverse the cell boundary at $x=35\text{~m}$ under 3D Gauss--Markov mobility. Every plotted metric reports the mean across $n=5$ independent seeds with $95\%$ Student-$t$ confidence intervals.
 
-\begin{table}[t]
+\begin{table}[!t]
 \centering
 \scriptsize
 \setlength{\tabcolsep}{3.5pt}
@@ -363,184 +621,183 @@ Table~\ref{tab:ns3_setup} summarizes the full-stack NS-3.40 simulation environme
 \toprule
 \textbf{Parameter} & \textbf{Configuration} \\
 \midrule
-Simulator / SDN Switch & NS-3.40 + \texttt{BOFUSS} OpenFlow~1.3 (\texttt{OFPGT\_ALL}) \\
-FEC \& Wire Protocol & Real $\mathrm{GF}(2^8)$ \texttt{RS\_256} codec; \texttt{AlFecPayloadHeader} \\
+Simulator / SDN Switch & NS-3.40 + BOFUSS OpenFlow~1.3 (\texttt{OFPGT\_ALL}) \\
+FEC \& Wire Protocol & Real $\mathrm{GF}(2^8)$ $\mathrm{RS}_{256}$ / RQ codec; \texttt{AlFecPayloadHeader} \\
 In-Band Traffic & ARP, LLDP, IGMP, UDP multicast, TCP unicast flows \\
-3D Channel \& Layout & \texttt{3GPP~TR~38.901} + \texttt{ITU-R~P.1238}; $70{\times}30{\times}7\text{~m}$, 2~floors \\
-PHY/MAC \& Interference & IEEE~802.11n/ax; real OBSS interference; \texttt{WMM~AC\_VI} \\
-Statistical Rigor & $n=5$ seeds per point; 95\% Student-$t$ CIs \\
+3D Channel \& Layout & 3GPP~TR~38.901 + ITU-R~P.1238; $70{\times}30{\times}7\text{~m}$, 2~floors \\
+PHY/MAC \& Interference & IEEE~802.11a/n/ac/ax; real OBSS interference; WMM~AC-VI \\
+Statistical Rigour & $n=5$ seeds per point; 95\% Student-$t$ CIs \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-\subsection{Zero-Calibration Cross-Validation, Causal Pacing, and \texttt{WMM AC\_VI}}
-\blueprintbox{\textbf{Target Budget:} 0.60~pp. \textbf{Included:} \textbf{Fig.~6} (\texttt{\textbackslash label\{fig:ns3\_exp1\_zerocal\_wmm\}}) covering NS-3 vs.\ MATLAB $C_{\mathrm{cal}}=0$ cross-validation, causal interleaved pacing gain, and $29\times$ \texttt{WMM~AC\_VI} multicast delay reduction (scoped from \texttt{Exp~1-v2}). \textbf{Pared Down:} Raw v1 milestone plots.}
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.92\textwidth]{figures/fig_j1_2b_topologies_and_3d_enterprise_layout.pdf}
+\caption{Simulated TIA-942 7-switch wired test topology, 3D two-floor $70{\times}30{\times}7\text{~m}$ enterprise layout showing ceiling APs and volumetric UE cohorts, and dual-floor spatial pre-FEC loss map with 3D Gauss--Markov mobility handover across $x=35\text{~m}$.}
+\label{fig:sim_topologies_and_3d_layout}
+\end{figure*}
 
-Fig.~\ref{fig:ns3_exp1_zerocal_wmm} confirms tight agreement between the zero-calibration analytical model and NS-3.40, demonstrating causal interleaved parity pacing gains and a $29\times$ multicast queuing delay reduction under \texttt{WMM~AC\_VI}.
+\subsection{Analytical Model Validation, Causal Pacing, WMM~AC-VI, and Real-Time Codec Selection}
 
-\begin{figure}[t]
-\figplaceholder{3.2cm}{Fig.~6: Zero-Calibration Cross-Validation, Causal Pacing, and \texttt{WMM AC\_VI}}{%
-\textbf{Placeholder Spec (\texttt{\textbackslash label\{fig:ns3\_exp1\_zerocal\_wmm\}}):} Three-panel NS-3 figure (scoped from \texttt{Exp~1-v2}): (a)~NS-3.40 vs.\ MATLAB $C_{\mathrm{cal}}=0$ OBSS collision/goodput cross-validation; (b)~Causal interleaved parity pacing packet-loss recovery gain; (c)~$29\times$ multicast delay reduction via \texttt{DSCP~32}/\texttt{WMM~AC\_VI} vs.\ \texttt{AC\_BE}.}
-\caption{NS-3.40 vs.\ MATLAB zero-calibration cross-validation, causal pacing gain, and $29\times$ \texttt{WMM~AC\_VI} delay reduction.}
-\label{fig:ns3_exp1_zerocal_wmm}
-\end{figure}
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.85\textwidth]{figures/fig_j1_6_ns3_zerocal_wmm_coalescing_optionb.pdf}
+\caption{NS-3.40 versus analytical CTMC model cross-validation, causal interleaved pacing and $29\times$ WMM~AC-VI queuing delay reduction, coalesced symbol packing with $p_{50}=3.60\text{~ms}$ pass-through, and live real-time dual-codec selection.}
+\label{fig:ns3_model_val_wmm}
+\end{figure*}
 
-\subsection{3D Multi-Floor Spatial Adaptation, Dual Ingress Modes, and Policy \texttt{CG-QC} Protection}
-\blueprintbox{\textbf{Target Budget:} 0.70~pp. \textbf{Included:} \textbf{Fig.~7} (\texttt{\textbackslash label\{fig:ns3\_exp34\_spatial\_cgqc\}}) covering 3D enterprise \texttt{Mode~0}/\texttt{Mode~1} vs.\ \texttt{Oracle Static x*\%} / \texttt{N2+} / \texttt{N4~M2U} and Policy \texttt{CG-QC} $S{=}1..8$ unicast floor (scoped from \texttt{Exp~3-v2} \& \texttt{Exp~4-v2}). \textbf{Pared Down:} Naive open-loop ECDF (one comparison inset only).}
+Fig.~\ref{fig:ns3_model_val_wmm} verifies the observable-timing MAC model and packetised framing mechanisms in NS-3.40. Sweeping two-state CTMC interference duty cycle $d_{\mathrm{int}} \in [0, 0.60]$ in Fig.~\ref{fig:ns3_model_val_wmm}(a), analytical predictions closely track simulated BOFUSS/IEEE~802.11 throughput across both carrier-sense ($\chi_{\mathrm{CCA}}=1$, $\mathrm{RMSE}=1.75\text{ Mbps}$) and hidden-node ($\chi_{\mathrm{CCA}}=0$) conditions while substantially outperforming fixed $40\%$ static FEC. Fig.~\ref{fig:ns3_model_val_wmm}(b) quantifies WMM scheduling and pacing: routing multicast over best-effort AC-BE triggers queue starvation against concurrent TCP flows ($796.2\text{ ms}$ mean ADU delay and $3.62\%$ post-FEC block failure), whereas DSCP~32 mapping into WMM~AC-VI with causal interleaved pacing cuts ADU delay $29\times$ down to $27.5\text{ ms}$ while reducing block failure by two orders of magnitude to $0.03\%$ (comparable to front-loaded bursting at $8.9\text{ ms}$ / $0.08\%$ failure, without front-burst jitter). In Fig.~\ref{fig:ns3_model_val_wmm}(c), replacing max-length padding ($23.15\text{ Mbps}$ unicast, $3.63\text{ Mbps}$ ingress) with fixed-symbol chunking and $m_{\mathrm{pack}}=4$ repair packing lifts unicast goodput to $27.22\text{ Mbps}$ and cuts ingress bandwidth $42.4\%$ to $2.09\text{ Mbps}$ while preserving $p_{50}=3.60\text{ ms}$ pass-through latency. Fig.~\ref{fig:ns3_model_val_wmm}(d) confirms live real-time FEC selection achieves $0.43\%$ block failure ($36.62\text{ Mbps}$ unicast) using only $4.4$ core FEC rules, outperforming fixed $\mathrm{RS}_{256}$ ($0.58\%$, $5.0$ rules).
 
-Fig.~\ref{fig:ns3_exp34_spatial_cgqc} evaluates spatial adaptation across the two-floor 3D enterprise mesh, verifying \texttt{Mode~0}/\texttt{Mode~1} savings against \texttt{Oracle Static x*\%}, \texttt{N2+}, and \texttt{N4~M2U}, while Policy \texttt{CG-QC} preserves the 20\% unicast floor across $S=1..8$ streams.
+\subsection{3D Multi-Floor Spatial Adaptation, Dual Ingress Modes, and Policy~CG-QC Protection}
 
-\begin{figure}[t]
-\figplaceholder{3.3cm}{Fig.~7: 3D Enterprise Spatial Adaptation, Dual Modes, and Policy \texttt{CG-QC}}{%
-\textbf{Placeholder Spec (\texttt{\textbackslash label\{fig:ns3\_exp34\_spatial\_cgqc\}}):} Multi-panel NS-3 figure (scoped from \texttt{Exp~3-v2} \& \texttt{Exp~4-v2}): (a)~3D two-floor spatial goodput and SLA compliance (\texttt{Mode~0}, \texttt{Mode~1}, \texttt{Oracle Static x*\%}, \texttt{N2+}, \texttt{N4~M2U}, plus 1~open-loop ECDF inset); (b)~Policy \texttt{CG-QC} $S=1..8$ stream scaling preserving the $\ge 20\%$ unicast service floor.}
-\caption{3D multi-floor enterprise spatial adaptation (\texttt{Mode~0}/\texttt{Mode~1}) and Policy \texttt{CG-QC} unicast floor protection ($S=1..8$).}
-\label{fig:ns3_exp34_spatial_cgqc}
-\end{figure}
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.80\textwidth]{figures/fig_j1_7_ns3_3d_enterprise_pareto_n2plus_mimo.pdf}
+\caption{3D multi-floor enterprise spatial adaptation (VNF-labelled and cooperative ingress vs.\ Oracle Static FEC and Sender-Adaptive FEC), Policy~CG-QC unicast floor protection across $S=1..8$ streams, wired core and ingress pruning, and IEEE~802.11a/n/ac/ax MIMO evolution under 3D Gauss--Markov mobility.}
+\label{fig:ns3_spatial_cgqc}
+\end{figure*}
+
+Moving to the full two-floor enterprise wing, Fig.~\ref{fig:ns3_spatial_cgqc}(a) benchmarks $S=4$ multicast flows against the $0\%\text{--}85\%$ static Pareto frontier. Both Bx-SDN~(VNF) ($114.91\text{ Mbps}$ unicast, $<0.1\%$ fail) and Bx-SDN~(Cooperative) ($113.43\text{ Mbps}$) sit clearly exterior to the static curve, beating Oracle Static FEC ($88.03\text{ Mbps}$) by $+26.9\text{ Mbps}$ and Sender-Adaptive FEC ($99.83\text{ Mbps}$) by $+15.1\text{ Mbps}$. Scaling concurrent streams up to $S=8$ in Fig.~\ref{fig:ns3_spatial_cgqc}(b), baselines lacking congestion admission control suffer severe TCP starvation ($33.58\text{ Mbps}$ Sender-Adaptive, $36.12\text{ Mbps}$ Oracle Static, $36.11\text{ Mbps}$ Unconstrained FEC, $37.57\text{ Mbps}$ Edge-Only Drop), whereas Policy~CG-QC preserves the $20\%$ unicast floor cleanly at $64.39\text{ Mbps}$ (VNF) and $62.30\text{ Mbps}$ (Cooperative). Simultaneously, Fig.~\ref{fig:ns3_spatial_cgqc}(c) confirms that wired core traffic at $S=8$ drops to $63.99\text{--}64.15\text{ Mbps}$ under Bx-SDN versus $112.11\text{ Mbps}$ for Sender-Adaptive FEC and $99.77\text{ Mbps}$ for Edge-Only Drop. Finally, Fig.~\ref{fig:ns3_spatial_cgqc}(d) verifies Theorem~\ref{thm:airtime_mimo_dominance}'s wireless scaling under 3D Gauss--Markov mobility across PHY standards: Bx-SDN scales residual unicast goodput from $31.73\text{ Mbps}$ on IEEE~802.11a to $260.99\text{ Mbps}$ on 802.11ac $2\times 2$, $313.78\text{ Mbps}$ on 802.11ax $2\times 2$, and $406.67\text{ Mbps}$ on 802.11ax $4\times 4$.
 
 \subsection{Dynamic Transients, 3D Gauss--Markov Roaming, Telemetry Sub-Sampling, and Layer-Spacing Pareto}
-\blueprintbox{\textbf{Target Budget:} 0.75~pp. \textbf{Included:} \textbf{Fig.~8} (\texttt{\textbackslash label\{fig:ns3\_exp56a\_transients\_subsample\}}) (4~s/8~s decay, 3D roaming, 14~B ET-UDP sub-sampling to 20\% via \texttt{Wilks+Burst} from \texttt{Exp~5-v2} \& \texttt{Exp~6a-v2}); \textbf{Fig.~9} (\texttt{\textbackslash label\{fig:ns3\_exp7\_spacing\_pareto\}}) (1-spacing $L{=}64$ to 16-spacing $L{=}4$ Pareto selecting \texttt{Log-16 CIDR + Hyst=2} from \texttt{Exp~7-v2}). \textbf{Deferred:} Detailed \texttt{CG-QC} slider sweep to \textbf{Appendix~S-E}.}
 
-Figs.~\ref{fig:ns3_exp56a_transients_subsample} and~\ref{fig:ns3_exp7_spacing_pareto} verify dynamic tracking under RF bursts and 3D Gauss--Markov UE roaming, sub-sampling resilience down to 20\% ($\le 0.48\%$ failure), and the TCAM-vs.-churn Pareto optimality of \texttt{Log-16~CIDR + Hyst=2}.
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.90\textwidth]{figures/fig_j1_8_ns3_transients_roaming_subsampling.pdf}
+\caption{Post-burst conformal decay ($T_{\mathrm{hold}}=4\text{~s}/T_{90\%}=8\text{~s}$), 3D Gauss--Markov roaming handover and $17\text{~s}$ soft-state lease branch pruning, and 14~B ET-UDP cohort sub-sampling down to 20\% via Wilks order-statistic burst calibration.}
+\label{fig:ns3_transients_subsample}
+\end{figure*}
 
-\begin{figure}[t]
-\figplaceholder{3.1cm}{Fig.~8: Dynamic Transients, 3D Roaming, and 20\% Telemetry Sub-Sampling}{%
-\textbf{Placeholder Spec (\texttt{\textbackslash label\{fig:ns3\_exp56a\_transients\_subsample\}}):} Three-panel NS-3 figure (from \texttt{Exp~5-v2} \& \texttt{Exp~6a-v2}): (a)~Fast $T_{\mathrm{hold}}=4\text{~s} / T_{90\%}=8\text{~s}$ post-burst decay; (b)~3D Gauss--Markov UE roaming seamless tracking; (c)~14~B ET-UDP sub-sampling down to 20\% via \texttt{Wilks+Burst} ($\le 0.48\%$ failure).}
-\caption{Post-burst transient decay ($4\text{~s}/8\text{~s}$), 3D Gauss--Markov roaming, and 14~B ET-UDP sub-sampling down to 20\%.}
-\label{fig:ns3_exp56a_transients_subsample}
-\end{figure}
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.90\textwidth]{figures/fig_j1_9_ns3_spacing_tcam_churn_pareto.pdf}
+\caption{Layer-spacing provisioning mismatch versus core switch TCAM footprint and OpenFlow FlowMod churn selecting 16-prefix log-spaced aligned CIDR with 2-layer hysteresis as the Pareto knee.}
+\label{fig:ns3_spacing_pareto}
+\end{figure*}
 
-\begin{figure}[t]
-\figplaceholder{2.9cm}{Fig.~9: FEC Layer-Spacing vs.\ TCAM/FlowMod Churn Pareto}{%
-\textbf{Placeholder Spec (\texttt{\textbackslash label\{fig:ns3\_exp7\_spacing\_pareto\}}):} Two-panel NS-3 figure (from \texttt{Exp~7-v2}): Provisioning mismatch vs.\ switch TCAM footprint and \texttt{FlowMod} churn from 1-spacing ($L{=}64$) to 16-spacing ($L{=}4$), identifying \texttt{Log-16~CIDR + Hyst=2} as the Pareto knee.}
-\caption{Layer-spacing provisioning mismatch vs.\ TCAM/FlowMod churn Pareto selecting \texttt{Log-16~CIDR + Hyst=2}.}
-\label{fig:ns3_exp7_spacing_pareto}
-\end{figure}
+Figs.~\ref{fig:ns3_transients_subsample} and~\ref{fig:ns3_spacing_pareto} examine temporal agility, roaming handover, and switch-state scaling. When an OBSS interference burst clears at $t=44\text{~s}$ in Fig.~\ref{fig:ns3_transients_subsample}(a), a fixed $30\text{~s}$ no-decay window remains trapped at $59\text{--}60$ excess parity layers through $t=70\text{~s}$ and unguarded decay oscillates back up to $32.7$ layers at $t=56\text{~s}$; by contrast, Bx-SDN's guarded $4\text{~s}/8\text{~s}$ decay smoothly steps parity down from $24.1$ layers to its clean steady-state baseline ($11.2$ layers) by $t=56\text{~s}$. In Fig.~\ref{fig:ns3_transients_subsample}(b), a roaming impaired UE crossing $x=35\text{~m}$ at $t=23\text{~s}$ seamlessly transfers parity protection from AP1 to AP2 without dropping the group stream, while upon silent UE departure the $17\text{~s}$ soft-state lease zeroes wired branch flow by $t=31\text{~s}$ versus $260\text{~s}$ wastage under RFC~3376 IGMP. Fig.~\ref{fig:ns3_transients_subsample}(c) sweeps sub-sampling ratio $\pi_{\mathrm{fb}} \in [0.20, 1.00]$: even when $80\%$ of UEs suppress active feedback ($\pi_{\mathrm{fb}}=0.20$), combining Wilks tolerance ranking with burst-dispersion calibration holds protected-cohort failure at $0.18\%$ ($\le 0.48\%$ across all sampled ratios) while holding $28.77\text{ Mbps}$ unicast throughput, whereas raw empirical quantile estimation fails ($1.26\%$).
 
-\subsection{Physical Hardware SDN and Unmodified COTS Wi-Fi Demonstrator}
-\blueprintbox{\textbf{Target Budget:} 1.25~pp. \textbf{Included:} \textbf{Fig.~10} (\texttt{\textbackslash label\{fig:hw\_testbed\}}) testbed diagram \& hardware photo; \textbf{Fig.~11} (\texttt{\textbackslash label\{fig:hw\_results\}}) empirical plots; \textbf{Table~IV} (\texttt{\textbackslash label\{tab:hw\_experiments\}}) focused 3-experiment subset (\texttt{Exp~H1}--\texttt{H3}). \textbf{Pared Down:} Exploratory bench calibration logs.}
+Fig.~\ref{fig:ns3_spacing_pareto} sweeps layer granularity $L_{\max} \in [4, 64]$ across uniform, power-of-two, and log-spaced schedules. Exact per-layer OpenFlow~1.0 matching ($L=64$) consumes $78.4$ core multicast TCAM rules and $477.4\text{ FlowMods/s}$ to reach $1.58\text{ pkts/block}$ mismatch; adopting $16$-prefix log-spaced aligned CIDR with 2-layer downward hysteresis sits cleanly at the Pareto knee, requiring just $20.0$ core FEC rules ($-74.5\%$) and $87.8\text{ FlowMods/s}$ ($-81.6\%$) at $2.67\text{ pkts/block}$ error. Extended sensitivity matrices across Policy~CG-QC unicast floors $\rho_{\mathrm{uc},\min} \in [0.00, 0.40]$ and layer shapes are provided in Appendix~S-E of the Online Supplementary Material.
 
-To verify real-world deployability beyond simulation, we constructed a physical hardware testbed (Fig.~\ref{fig:hw_testbed}) comprising an x86 head-end/VNF labeller, physical OpenFlow~1.3 hardware switches, unmodified COTS Wi-Fi APs, and wireless Raspberry~Pi/Linux UEs, separating out-of-band experiment orchestration from the in-band SDN control/data plane. Table~\ref{tab:hw_experiments} and Fig.~\ref{fig:hw_results} summarize our focused three-experiment validation suite (\texttt{Exp~H1}--\texttt{H3}).
+\subsection{Physical Hardware Bx-SDN and COTS Wi-Fi Demonstrator}
 
-\begin{figure}[t]
-\figplaceholder{3.3cm}{Fig.~10: Physical Hardware SDN and Unmodified COTS Wi-Fi Testbed}{%
-\textbf{Placeholder Spec (\texttt{\textbackslash label\{fig:hw\_testbed\}}):} Dual-panel figure: (a)~Physical testbed block diagram showing Head-End/VNF Labeller, physical OpenFlow~1.3 switches, unmodified COTS APs, and wireless Raspberry~Pi/Linux UEs (out-of-band orchestration vs.\ in-band control/data plane); (b)~Annotated laboratory hardware photograph.}
-\caption{Physical hardware SDN and unmodified COTS Wi-Fi demonstrator block diagram and laboratory setup.}
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.89\textwidth]{figures/fig_j1_10_hw_testbed_diagram.pdf}
+\caption{Physical hardware Bx-SDN and unmodified COTS Wi-Fi demonstrator: (a)~system block diagram spanning Ubuntu~24.04 OpenFlow~1.3 host, Netgear~R7000 AP, 25~Raspberry~Pi~3B+ UEs, and USRP~B210 SDR; (b)~reserved panel for final multi-AP bench photograph.}
 \label{fig:hw_testbed}
-\end{figure}
+\end{figure*}
 
-\begin{figure}[t]
-\figplaceholder{3.3cm}{Fig.~11: Empirical Hardware Results (\texttt{Exp~H1}--\texttt{H3})}{%
-\textbf{Placeholder Spec (\texttt{\textbackslash label\{fig:hw\_results\}}):} Three-panel hardware measurement plot: (a)~\texttt{Exp~H1}: real $\mathrm{GF}(2^8)$ systematic FEC recovery and live TCP unicast reclamation over a single COTS AP; (b)~\texttt{Exp~H2}: two-zone Clean-vs.-Noisy AP spatial pruning under \texttt{Mode~0}; (c)~\texttt{Exp~H3}: RF burst step-transient tracking, 14~B ET-UDP overhead, $<2\text{~ms}$ hardware \texttt{FlowMod} latency, and ARM/x86 codec CPU load.}
-\caption{Measured hardware performance across \texttt{Exp~H1} (TCP reclamation), \texttt{Exp~H2} (\texttt{Mode~0} spatial pruning), and \texttt{Exp~H3} (RF burst tracking, $<2\text{~ms}$ \texttt{FlowMod}, CPU load).}
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.89\textwidth]{figures/fig_j1_11_hw_empirical_results.pdf}
+\caption{Measured 25-Pi physical hardware results: (a)~post-FEC delivery ratio and concurrent live iperf3 TCP goodput; (b)~per-Pi pre- vs.\ post-FEC delivery, OpenFlow barrier latency, NEON decode time, and AP wire pruning; (c)~compact ET-UDP vs.\ RFC~3611 RTCP-XR telemetry rate.}
 \label{fig:hw_results}
-\end{figure}
+\end{figure*}
 
-\begin{table}[t]
+To verify real-world operation over physical OpenFlow switches, commodity radios, and embedded ARM receivers, a hardware testbed was constructed as depicted in Fig.~\ref{fig:hw_testbed}(a) (with Fig.~\ref{fig:hw_testbed}(b) reserved for the final multi-AP bench photograph). An Ubuntu~24.04 x86 host inside Docker runs Open vSwitch~3.3 in OpenFlow~1.3 mode, an OS-Ken controller hosting the shared C++17 Policy~CG-QC engine, AVX2-accelerated $\mathrm{RS}_{256}$/RaptorQ transmitter/VNF labeller binaries, a local Stratum-8 Chrony NTP server synchronising all clients over an out-of-band Ethernet management plane, and a host UHD C++17 two-state CTMC AWGN generator driving an Ettus USRP~B210 SDR via USB~3.0 (UDP port~9105). The wired switch feeds an unmodified commercial Netgear~R7000 AP bridging on $5\text{ GHz}$ Channel~48 ($5240\text{ MHz}$, $20\text{ MHz}$ width, DTIM=1, M2U disabled, fixed $19.5\text{ Mbps}$ HT-MCS~2 groupcast rate, DSCP~32 mapped to WMM~AC-VI) serving 25 physical Raspberry~Pi~3B+ UEs running 64-bit aarch64 ARM Cortex-A53 NEON decoders, in-band ET-UDP telemetry on UDP port~9100, and competing iperf3 TCP streams. Table~\ref{tab:hw_experiments} organises the physical validation campaign into three scenarios spanning single-cell 25-Pi empirical evaluation and multi-AP/RF extensions, while Fig.~\ref{fig:hw_results} reports the live 25-UE measurements.
+
+\begin{table}[!t]
 \centering
 \scriptsize
 \setlength{\tabcolsep}{3.2pt}
-\caption{Focused Three-Experiment Physical Hardware Validation Suite}
+\caption{Physical Hardware Validation Suite Over 25~Raspberry~Pi~3B+ UEs and Netgear~R7000 COTS AP}
 \label{tab:hw_experiments}
-\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.14\columnwidth}>{\raggedright\arraybackslash}p{0.33\columnwidth}>{\raggedright\arraybackslash}p{0.42\columnwidth}@{}}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.17\columnwidth}>{\raggedright\arraybackslash}p{0.31\columnwidth}>{\raggedright\arraybackslash}p{0.41\columnwidth}@{}}
 \toprule
-\textbf{Exp.\ ID} & \textbf{Topology / Scenario} & \textbf{Measured Metrics \& Key Findings} \\
+\textbf{Scenario} & \textbf{Topology / Configuration} & \textbf{Measured / Target Metrics} \\
 \midrule
-\texttt{Exp~H1} & Single COTS AP; real $\mathrm{GF}(2^8)$ systematic FEC + live TCP unicast & Block delivery vs.\ raw/M2U; live TCP unicast throughput reclamation \\
-\texttt{Exp~H2} & Two-Zone Clean-vs.-Noisy APs under \texttt{Mode~0} VNF & Upstream spatial parity pruning; clean-AP airtime \& wired savings \\
-\texttt{Exp~H3} & RF burst step transient + 14~B ET-UDP telemetry & Settling time, $<0.1\%$ feedback overhead, $<2\text{~ms}$ \texttt{FlowMod} latency, ARM/x86 codec CPU \\
+Scenario~1 (Single-Cell, Measured) & Netgear~R7000 COTS AP + 25~Pi~3B+ UEs + live iperf3 TCP & 99.93\%--99.97\% post-FEC PDR vs.\ 83.65\% M2U (4.89~s delay, 0~Mbps TCP); $-29.2\%$ AP wire pruning; 43.57--44.50~Mbps TCP \\
+Scenario~2 (Two-Zone Extension) & Two-zone clean-vs.-noisy COTS APs (VNF-labelled ingress) & Upstream spatial parity pruning across OpenFlow~1.3 hardware trunk switches \\
+Scenario~3 (RF Transient \& Telemetry) & 25-Pi live ET-UDP vs.\ RTCP-XR + USRP~B210 CTMC AWGN (Ch~48) & 8.14--8.28~Kbps ET-UDP ($-64.6\%$ vs.\ 23.38~Kbps RTCP-XR); 0.63--0.66~ms OF barrier; 1.06--1.15~ms NEON decode \\
 \bottomrule
 \end{tabular}
 \end{table}
+
+Across the live 25-Pi hardware runs in Fig.~\ref{fig:hw_results}(a)--(b), raw unprotected multicast experiences $2.95\%$ average pre-FEC loss ($97.05\%$ mean packet delivery ratio [PDR], dropping to $96.11\%$ at the worst Pi). Enabling 25-UE unicast replication equivalent to in-AP M2U catastrophically saturates the $100.0\text{ Mbps}$ link: mean PDR plunges to $83.65\%$ ($82.91\%$ worst UE), median one-way delay swells to $4.89\text{ s}$, and concurrent TCP goodput collapses to $0.00\text{ Mbps}$. Static $40\%$ AL-FEC recovers $100.0\%$ PDR across all 25~Pis at $5.64\text{ Mbps}$ AP wire rate, leaving $41.82\text{ Mbps}$ for TCP. Operating cleanly within the same COTS AP, Bx-SDN~(VNF) achieves $99.97\%$ mean PDR ($99.78\%$ worst UE) while actively pruning its $7.37\text{ Mbps}$ VNF ingress down to $5.22\text{ Mbps}$ on the AP Ethernet wire ($-29.2\%$), boosting TCP goodput to $43.57\text{ Mbps}$ with only $30$ OpenFlow TCAM rules and $0.63\text{ ms}$ ($632.0\,\mu\text{s}$) barrier commit latency. Bx-SDN~(Cooperative) trims ingress further to $4.99\text{ Mbps}$ ($99.93\%$ mean PDR, $0.66\text{ ms}$ barrier latency), reclaiming $44.50\text{ Mbps}$ live TCP ($+2.68\text{ Mbps}$ above Static $40\%$). Across all 25~Raspberry~Pi nodes, ARM64 NEON block decoding averages just $1.06\text{--}1.15\text{ ms}$. Finally, Fig.~\ref{fig:hw_results}(c) confirms that event-triggered UDP telemetry across all 25~UEs consumes only $8.14\text{--}8.28\text{ Kbps}$ ($<0.02\%$ channel airtime), cutting control traffic by $64.6\%$ compared with RFC~3611 RTCP-XR VoIP Metrics ($23.38\text{ Kbps}$), while the USRP~B210 CTMC AWGN pipeline is verified on the benchtop to extend these single-cell baselines to two-zone spatial and step-transient hardware campaigns.
 
 \section{Operational Deployment Considerations and Conclusion}
 
 \subsection{Practical Deployment Resilience}
-\blueprintbox{\textbf{Target Budget:} 0.45~pp. \textbf{Included:} Items~5--7 explicitly: (1) IEEE~802.11 \texttt{PSM} \& \texttt{DTIM=1} buffering mitigation; (2) Controller fail-safe \texttt{hard\_timeout=0} persistence \& $\le 0.48\%$ failure at 80\% sub-sampling; (3) Malicious/faulty ``Liar UE'' spoofing immunity via $\gamma$-quantile rejection + \texttt{CG-QC} 20\% DoS floor.}
 
-Three operational safeguards harden campus deployment against edge-case faults and adversarial behavior:
+Transitioning Bx-SDN from laboratory testbeds into production enterprise WLANs requires safeguarding against three practical operational hazards:
 \begin{enumerate}
-    \item \emph{Power-Save Mode (\texttt{PSM}) \& \texttt{DTIM=1} Buffering:} Because APs buffer group-addressed frames until beacon Delivery Traffic Indication Message (\texttt{DTIM}) intervals when any associated UE enters \texttt{PSM}, configuring \texttt{DTIM=1} (or isolating \texttt{AC\_VI} multicast SSIDs) bounds buffering jitter below one beacon interval~\cite{ref_80211_2020}.
-    \item \emph{Controller Fail-Safe Persistence:} Installing OpenFlow rules with \texttt{hard\_timeout=0} ensures switches sustain existing multicast forwarding trees across transient controller restarts, while 80\% feedback sub-sampling limits block failure to $\le 0.48\%$.
-    \item \emph{``Liar UE'' Spoofing \& DoS Immunity:} Faulty or malicious UEs reporting inflated 100\% loss are rejected at the upper $\gamma$-quantile cohort filter, while Policy \texttt{CG-QC}'s hard 20\% unicast service floor prevents parity-induced airtime denial-of-service (DoS).
+    \item \emph{Power-Save Mode (PSM) and DTIM Buffering:} Under IEEE~802.11 power-saving rules, whenever even a single associated UE enters sleep mode, the AP buffers all group-addressed frames until the next Delivery Traffic Indication Message (DTIM) beacon~\cite{ref_80211_2020}. Configuring DTIM=1 on multicast-enabled SSIDs (verified on the Netgear~R7000 AP in Section~VII-E) or isolating real-time multicast traffic onto dedicated WMM~AC-VI virtual SSIDs bounds group buffering jitter cleanly below one beacon interval.
+    \item \emph{Controller Fail-Safe Persistence:} Installing all OpenFlow~1.3 group and prefix rules via Make-Before-Break updates with \texttt{hard\_timeout=0} ensures distribution switches preserve active multicast forwarding trees seamlessly across transient controller outages or restarts, while $80\%$ cohort sub-sampling preserves $\le 0.48\%$ block failure even under heavy wireless feedback suppression.
+    \item \emph{Faulty or Spoofed Report Immunity:} Malicious or malfunctioning UEs injecting forged $100\%$ loss reports are naturally filtered out at the upper $\gamma$-quantile cohort threshold without inflating AP parity unnecessarily, while Policy~CG-QC's hard $20\%$ unicast service floor prevents parity-driven airtime denial-of-service across co-hosted TCP users.
 \end{enumerate}
 
 \subsection{Conclusion and Future Directions}
-\blueprintbox{\textbf{Target Budget:} 0.30~pp. \textbf{Included:} Quantitative synthesis + clean scoping of Edge \texttt{SDN-AP} joint dynamic multicast PHY MCS adaptation to Journal~2.}
 
-We presented a congestion-guarded wired-SDN adaptive AL-FEC framework that resolves the Wi-Fi multicast trilemma over unmodified COTS APs with zero AP replacement cost. Across analytical bounds, 1{,}000-graph Monte Carlo evaluations, full-stack NS-3.40 simulations, and a physical OpenFlow~1.3 hardware testbed, the system achieves $29\times$ multicast delay reduction via \texttt{WMM~AC\_VI}, avoids $57.9\times$ VLAN head-end blow-up, and delivers $<2\text{~ms}$ \texttt{FlowMod} adaptation. Future work (Journal~2) extends this architecture to programmable Edge \texttt{SDN-AP} platforms for joint cross-layer multicast PHY MCS and spatial-stream adaptation.
+This paper has presented Bx-SDN, a congestion-guarded in-network adaptive AL-FEC framework that resolves the high-density Wi-Fi multicast trilemma across OpenFlow~1.3 distribution switches and unmodified commodity IEEE~802.11 APs. By unifying DSCP~32/WMM~AC-VI queuing prioritisation, dual VNF and cooperative ingress modes, maskable IPv4/IPv6 CIDR layer addressing, dual-codec $\mathrm{RS}_{256}$/RaptorQ framing with fixed-symbol chunking and repair coalescing, $O(1)$ sub-sampled event-triggered UDP telemetry, and guarded conformal Policy~CG-QC admission control, Bx-SDN isolates per-AP parity demand without AP firmware changes or VLAN state explosion. Analytical formulations derived strictly from observable protocol timings, 1{,}006-graph wired scaling experiments, packet-level NS-3.40 simulations, and 25-UE physical Raspberry~Pi/Netgear~R7000 hardware trials collectively confirm $29\times$ multicast delay compression, $57.9\times$ VLAN replication avoidance, sub-millisecond OpenFlow rule commits, $64.6\%$ telemetry overhead savings over RTCP-XR, and up to $406.7\text{ Mbps}$ of IEEE~802.11ax unicast goodput reclamation. Jointly adapting groupcast PHY MCS and spatial-stream selection on programmable SDN-capable APs remains an attractive avenue for future research.
 
 \begin{thebibliography}{99}
 \scriptsize
-\bibitem{ref_80211_2020} IEEE Std 802.11-2020, \emph{IEEE Standard for Information Technology---Telecommunications and Information Exchange Between Systems---Local and Metropolitan Area Networks---Specific Requirements---Part 11: Wireless LAN Medium Access Control (MAC) and Physical Layer (PHY) Specifications}, Dec.~2020.
-\bibitem{ref_80211aa} IEEE Std 802.11aa-2012, \emph{Amendment 2: MAC Enhancements for Robust Audio Video Streaming}, May~2012.
-\bibitem{ref_rfc6085} S.~Gundavelli \emph{et~al.}, ``Address Mapping of IPv6 Multicast Packets on Ethernet,'' IETF RFC~6085, Jan.~2011.
-\bibitem{ref_m2u_limit} Y.~Daldoul \emph{et~al.}, ``Performance evaluation of IEEE~802.11 multicast and M2U conversion in dense WLANs,'' \emph{IEEE Trans.\ Netw.\ Service Manag.}, placeholder, 2022.
-\bibitem{ref_rfc6681} M.~Watson \emph{et~al.}, ``FECFRAME: Forward Error Correction (FEC) Framework,'' IETF RFC~6681, Oct.~2011.
-\bibitem{ref_smarttx_n2} A.~Author \emph{et~al.}, ``Smart-Tx: End-to-end adaptive AL-FEC for wireless video multicast (\texttt{N2}/\texttt{N2+}),'' \emph{IEEE Trans.\ Multimedia}, placeholder, 2021.
-\bibitem{ref_safec_n3} B.~Author \emph{et~al.}, ``SAFEC: Sub-block adaptive FEC under heterogeneous wireless loss (\texttt{N3}),'' \emph{IEEE Trans.\ Mobile Comput.}, placeholder, 2022.
+\bibitem{ref_onf_ts025} Open Networking Foundation, \emph{OpenFlow Switch Specification, Version 1.3.5}, ONF TS-025, Mar.~2015.
+\bibitem{ref_islam_sdn_mcast} S.~Islam, N.~Muslim, and J.~W.~Atwood, ``A survey on multicasting in software-defined networking,'' \emph{IEEE Commun.\ Surveys Tuts.}, vol.~20, no.~1, pp.~355--387, 1st Quart., 2018.
+\bibitem{ref_robinson_thesis} M.~Robinson, ``Software defined networking enabled satellite and terrestrial distribution networks,'' Ph.D.\ dissertation, School of Phys., Eng.\ and Comput.\ Sci., Univ.\ of Hertfordshire, Hatfield, U.K., Jan.~2026.
+\bibitem{ref_ericsson_2025} Ericsson, \emph{Ericsson Mobility Report}, Stockholm, Sweden, Jun.~2025.
+\bibitem{ref_bbc_2025} British Broadcasting Corporation (BBC), \emph{BBC Annual Report and Accounts 2024/25}, London, U.K., 2025.
+\bibitem{ref_vella_zammit} J.-M.~Vella and S.~Zammit, ``A survey of multicasting over wireless access networks,'' \emph{IEEE Commun.\ Surveys Tuts.}, vol.~15, no.~2, pp.~718--753, 2nd Quart., 2013.
+\bibitem{ref_80211_2020} \emph{IEEE Standard for Information Technology---Telecommunications and Information Exchange Between Systems---Local and Metropolitan Area Networks---Specific Requirements---Part 11: Wireless LAN Medium Access Control (MAC) and Physical Layer (PHY) Specifications}, IEEE Std 802.11-2020, Dec.~2020.
+\bibitem{ref_amuse} V.~Gupta, Y.~Bejerano, C.~Gutterman, J.~Ferragut, K.~Guo, T.~Nandagopal, and G.~Zussman, ``Light-weight feedback mechanism for WiFi multicast to very large groups---Experimental evaluation,'' \emph{IEEE/ACM Trans.\ Netw.}, vol.~24, no.~6, pp.~3826--3840, Dec.~2016.
+\bibitem{ref_rfc6085} S.~Gundavelli, M.~Townsley, O.~Troan, and W.~Dec, ``Address mapping of IPv6 multicast packets on Ethernet,'' IETF RFC~6085, Jan.~2011.
+\bibitem{ref_daldoul_m2u} Y.~Daldoul, D.-E.~Meddour, T.~Ahmed, and R.~Boutaba, ``Performance and scalability evaluation of IEEE~802.11v/aa multicast transport,'' \emph{Wireless Commun.\ Mobile Comput.}, vol.~16, no.~14, pp.~1987--2000, Oct.~2016.
+\bibitem{ref_rfc6681} M.~Watson, T.~Stockhammer, and M.~Luby, ``Raptor Forward Error Correction (FEC) schemes for FECFRAME,'' IETF RFC~6681, Aug.~2012.
+\bibitem{ref_safec_n3} M.~Wu, S.~Makharia, H.~Liu, D.~Li, and S.~Mathur, ``IPTV multicast over wireless LAN using merged hybrid ARQ with staggered adaptive FEC,'' \emph{IEEE Trans.\ Broadcast.}, vol.~55, no.~2, pp.~363--374, Jun.~2009.
 \bibitem{ref_wmm_acvi} Wi-Fi Alliance, \emph{Wi-Fi Multimedia (WMM) Technical Specification, Version 1.2.0}, 2011.
-\bibitem{ref_onf_ts025} Open Networking Foundation, \emph{OpenFlow Switch Specification, Version 1.3.5 (ONF TS-025)}, Mar.~2015.
-\bibitem{ref_rfc5740} B.~Adamson \emph{et~al.}, ``NACK-Oriented Reliable Multicast (NORM) Transport Protocol,'' IETF RFC~5740, Nov.~2009.
-\bibitem{ref_hyb_nack_n6} C.~Author \emph{et~al.}, ``Hybrid unicast NACK recovery for wireless multicast (\texttt{N6a/b}),'' \emph{IEEE/ACM Trans.\ Netw.}, placeholder, 2021.
-\bibitem{ref_rfc5510} J.~Lacan \emph{et~al.}, ``Reed--Solomon Forward Error Correction (FEC) Schemes,'' IETF RFC~5510, Apr.~2009.
-\bibitem{ref_rfc6330} M.~Luby \emph{et~al.}, ``RaptorQ Forward Error Correction Scheme for Object Delivery,'' IETF RFC~6330, Aug.~2011.
-\bibitem{ref_8021q_vlan} IEEE Std 802.1Q-2022, \emph{Bridges and Bridged Networks (PVST+/MVRP)}, 2022.
-\bibitem{ref_edgesdn_n7} D.~Author \emph{et~al.}, ``Programmable edge SDN-AP multicast (\texttt{N7a/b}),'' \emph{IEEE Trans.\ Wireless Commun.}, placeholder, 2023.
-\bibitem{ref_rfc5170} V.~Roca \emph{et~al.}, ``Low Density Parity Check (LDPC) Staircase and Triangle FEC Schemes,'' IETF RFC~5170, Jun.~2008.
-\bibitem{ref_igmpv3} B.~Cain \emph{et~al.}, ``Internet Group Management Protocol, Version 3 (IGMPv3),'' IETF RFC~3376, Oct.~2002.
-\bibitem{ref_wilks} S.~S.~Wilks, ``Determination of sample sizes for setting tolerance limits,'' \emph{Ann.\ Math.\ Statist.}, vol.~12, no.~1, pp.~91--96, 1941.
-\bibitem{ref_conformal} I.~Gibbs and E.~Cand\`es, ``Adaptive conformal inference under distribution shift,'' in \emph{Proc.\ NeurIPS}, 2021.
-\bibitem{ref_mckp} H.~Kellerer \emph{et~al.}, \emph{Knapsack Problems}. Springer, 2004.
+\bibitem{ref_80211aa} \emph{IEEE Standard for Information Technology---Wireless LAN Medium Access Control (MAC) and Physical Layer (PHY) Specifications---Amendment 2: MAC Enhancements for Robust Audio Video Streaming}, IEEE Std 802.11aa-2012, May~2012.
+\bibitem{ref_rfc5740} B.~Adamson, C.~Bormann, M.~Handley, and J.~Macker, ``NACK-Oriented Reliable Multicast (NORM) transport protocol,'' IETF RFC~5740, Nov.~2009.
+\bibitem{ref_etsi_ret} \emph{Digital Video Broadcasting (DVB); Transport of MPEG-2 TS Based DVB Services over IP Based Networks}, ETSI TS~102~034, v2.1.1, Mar.~2016.
+\bibitem{ref_rfc6363} M.~Watson, A.~Begen, and V.~Roca, ``Forward Error Correction (FEC) Framework,'' IETF RFC~6363, Oct.~2011.
+\bibitem{ref_rfc5510} J.~Lacan, V.~Roca, J.~Peltotalo, and S.~Peltotalo, ``Reed--Solomon Forward Error Correction (FEC) schemes,'' IETF RFC~5510, Apr.~2009.
+\bibitem{ref_rfc6865} V.~Roca, M.~Cunche, J.~Lacan, A.~Bouabdallah, and K.~Matsuzono, ``Simple Reed--Solomon Forward Error Correction (FEC) scheme for FECFRAME,'' IETF RFC~6865, Feb.~2013.
+\bibitem{ref_rfc6330} M.~Luby, A.~Shokrollahi, M.~Watson, T.~Stockhammer, and L.~Minder, ``RaptorQ Forward Error Correction scheme for object delivery,'' IETF RFC~6330, Aug.~2011.
+\bibitem{ref_bouras} C.~Bouras, N.~Kanakis, V.~Kokkinos, and A.~Papazois, ``Evaluating RaptorQ FEC over 3GPP multicast services,'' in \emph{Proc.\ IEEE IWCMC}, Aug.~2012, pp.~257--262.
+\bibitem{ref_mudra} V.~Gupta, C.~Gutterman, Y.~Bejerano, and G.~Zussman, ``Experimental evaluation of large scale WiFi multicast rate control,'' \emph{IEEE Trans.\ Wireless Commun.}, vol.~17, no.~4, pp.~2319--2332, Apr.~2018.
+\bibitem{ref_rfc4541} M.~Christensen, K.~Kimball, and F.~Solensky, ``Considerations for Internet Group Management Protocol (IGMP) and Multicast Listener Discovery (MLD) snooping switches,'' IETF RFC~4541, May~2006.
+\bibitem{ref_shen} S.-H.~Shen, ``Efficient SVC multicast streaming for video conferencing with SDN control,'' \emph{IEEE Trans.\ Netw.\ Service Manag.}, vol.~16, no.~2, pp.~403--416, Jun.~2019.
+\bibitem{ref_xue} N.~Xue, X.~Chen, L.~Gong, S.~Li, D.~Hu, and Z.~Zhu, ``Demonstration of OpenFlow-controlled network orchestration for adaptive SVC video manycast,'' \emph{IEEE Trans.\ Multimedia}, vol.~17, no.~9, pp.~1617--1629, Sep.~2015.
+\bibitem{ref_oscar} A.~Erfanian, F.~Tashtarian, A.~Zabrovskiy, C.~Timmerer, and H.~Hellwagner, ``OSCAR: On optimizing resource utilization in live video streaming,'' \emph{IEEE Trans.\ Netw.\ Service Manag.}, vol.~18, no.~1, pp.~552--569, Mar.~2021.
+\bibitem{ref_navarre} L.~Navarre, F.~Michel, and T.~Barbette, ``A high-speed robust tunnel using forward erasure correction in segment routing,'' in \emph{Proc.\ IEEE ICNP}, Oct.~2024, pp.~1--12.
+\bibitem{ref_coronado_tnsm18} E.~Coronado, R.~Riggio, J.~Villal\'on, and A.~Garrido, ``Efficient real-time content distribution for multiple multicast groups in SDN-based WLANs,'' \emph{IEEE Trans.\ Netw.\ Service Manag.}, vol.~15, no.~1, pp.~430--443, Mar.~2018.
+\bibitem{ref_coronado_mob18} E.~Coronado, R.~Riggio, J.~Villal\'on, and A.~Garrido, ``Joint mobility management and multicast rate adaptation in software-defined enterprise WLANs,'' \emph{IEEE Trans.\ Netw.\ Service Manag.}, vol.~15, no.~2, pp.~625--637, Jun.~2018.
+\bibitem{ref_noh} H.~Noh, G.~S.~Park, Y.~Go, S.-H.~Shin, Y.~Jang, and H.~Song, ``Energy-efficient HTTP adaptive streaming system over SDN-enabled Wi-Fi APs,'' \emph{IEEE Access}, vol.~11, pp.~105427--105439, 2023.
+\bibitem{ref_dewrim} T.~Geithner, F.~Sivrikaya, and S.~Albayrak, ``Joint link rate selection and adaptive forward error correction for high-rate wireless multicast,'' \emph{IEEE Open J.\ Commun.\ Soc.}, vol.~3, pp.~830--846, Apr.~2022.
+\bibitem{ref_8021q_vlan} \emph{IEEE Standard for Local and Metropolitan Area Networks---Bridges and Bridged Networks}, IEEE Std 802.1Q-2022, Dec.~2022.
+\bibitem{ref_mldv2} R.~Vida and L.~Costa, Eds., ``Multicast Listener Discovery Version 2 (MLDv2) for IPv6,'' IETF RFC~3810, Jun.~2004.
+\bibitem{ref_rfc5170} V.~Roca, C.~Neumann, and D.~Furodet, ``Low Density Parity Check (LDPC) Staircase and Triangle Forward Error Correction (FEC) schemes,'' IETF RFC~5170, Jun.~2008.
+\bibitem{ref_igmpv3} B.~Cain, S.~Deering, I.~Kouvelas, B.~Fenner, and A.~Thyagarajan, ``Internet Group Management Protocol, Version 3 (IGMPv3),'' IETF RFC~3376, Oct.~2002.
+\bibitem{ref_wilks} S.~S.~Wilks, ``Determination of sample sizes for setting tolerance limits,'' \emph{Ann.\ Math.\ Statist.}, vol.~12, no.~1, pp.~91--96, Mar.~1941.
+\bibitem{ref_conformal} I.~Gibbs and E.~Cand\`es, ``Adaptive conformal inference under distribution shift,'' in \emph{Proc.\ Adv.\ Neural Inf.\ Process.\ Syst.\ (NeurIPS)}, vol.~34, Dec.~2021, pp.~1660--1672.
+\bibitem{ref_mckp} H.~Kellerer, U.~Pferschy, and D.~Pisinger, \emph{Knapsack Problems}. Berlin, Germany: Springer, 2004.
+\bibitem{ref_itut_g652d} \emph{Characteristics of a Single-Mode Optical Fibre and Cable}, ITU-T Recommendation G.652.D, Nov.~2016.
+\bibitem{ref_ieee8023} \emph{IEEE Standard for Ethernet}, IEEE Std 802.3-2022, Jul.~2022.
+\bibitem{ref_rfc8239} L.~Avramov and J.~Rapp, ``Data center benchmarking methodology,'' IETF RFC~8239, Aug.~2017.
+\bibitem{ref_80211n} \emph{IEEE Standard for Information Technology---Local and Metropolitan Area Networks---Specific Requirements---Part 11: Wireless LAN MAC and PHY Specifications---Amendment 5: Enhancements for Higher Throughput}, IEEE Std 802.11n-2009, Oct.~2009.
+\bibitem{ref_80211ac} \emph{IEEE Standard for Information Technology---Local and Metropolitan Area Networks---Specific Requirements---Part 11: Wireless LAN MAC and PHY Specifications---Amendment 4: Enhancements for Very High Throughput for Operation in Bands Below 6 GHz}, IEEE Std 802.11ac-2013, Dec.~2013.
+\bibitem{ref_80211ax} \emph{IEEE Standard for Information Technology---Local and Metropolitan Area Networks---Specific Requirements---Part 11: Wireless LAN MAC and PHY Specifications---Amendment 1: Enhancements for High-Efficiency WLAN}, IEEE Std 802.11ax-2021, May~2021.
 \bibitem{ref_bianchi} G.~Bianchi, ``Performance analysis of the IEEE~802.11 distributed coordination function,'' \emph{IEEE J.\ Sel.\ Areas Commun.}, vol.~18, no.~3, pp.~535--547, Mar.~2000.
-\bibitem{ref_3gpp_38901} 3GPP TR 38.901 V17.0.0, \emph{Study on channel model for frequencies from 0.5 to 100~GHz}, Mar.~2022.
-\bibitem{ref_itur_p1238} ITU-R Recommendation P.1238-11, \emph{Propagation data and prediction methods for indoor radiocommunication systems}, 2021.
-\bibitem{ref_tia942} ANSI/TIA-942-B, \emph{Telecommunications Infrastructure Standard for Data Centers}, 2017.
-\bibitem{ref_clos} M.~Al-Fares \emph{et~al.}, ``A scalable, commodity data center network architecture,'' in \emph{Proc.\ ACM SIGCOMM}, 2008, pp.~63--74.
-\bibitem{ref_topozoo} S.~Knight \emph{et~al.}, ``The Internet Topology Zoo,'' \emph{IEEE J.\ Sel.\ Areas Commun.}, vol.~29, no.~9, pp.~1765--1775, Oct.~2011.
+\bibitem{ref_3gpp_38901} \emph{Study on Channel Model for Frequencies From 0.5 to 100 GHz}, 3GPP TR~38.901, V17.0.0, Mar.~2022.
+\bibitem{ref_itur_p1238} \emph{Propagation Data and Prediction Methods for the Planning of Indoor Radiocommunication Systems and Radio Local Area Networks in the Frequency Range 300 MHz to 450 GHz}, ITU-R Recommendation P.1238-11, Sep.~2021.
+\bibitem{ref_ampdu} D.~Skordoulis, Q.~Ni, H.-H.~Chen, A.~P.~Stephens, C.~Liu, and A.~Jamalipour, ``IEEE~802.11n MAC frame aggregation mechanisms for next-generation high-throughput WLANs,'' \emph{IEEE Wireless Commun.}, vol.~15, no.~1, pp.~40--47, Feb.~2008.
+\bibitem{ref_tia942} \emph{Telecommunications Infrastructure Standard for Data Centers}, ANSI/TIA-942-B, Jul.~2017.
+\bibitem{ref_clos} M.~Al-Fares, A.~Loukissas, and A.~Vahdat, ``A scalable, commodity data center network architecture,'' in \emph{Proc.\ ACM SIGCOMM}, Aug.~2008, pp.~63--74.
+\bibitem{ref_cost239} M.~J.~O'Mahony, D.~Simeonidou, D.~K.~Hunter, and A.~Tzanakaki, ``The application of optical packet switching in future communication networks,'' \emph{IEEE Commun.\ Mag.}, vol.~39, no.~3, pp.~128--135, Mar.~2001.
+\bibitem{ref_topozoo} S.~Knight, H.~X.~Nguyen, N.~Falkner, R.~Bowden, and M.~Roughan, ``The Internet Topology Zoo,'' \emph{IEEE J.\ Sel.\ Areas Commun.}, vol.~29, no.~9, pp.~1765--1775, Oct.~2011.
 \bibitem{ref_waxman} B.~M.~Waxman, ``Routing of multipoint connections,'' \emph{IEEE J.\ Sel.\ Areas Commun.}, vol.~6, no.~9, pp.~1617--1622, Dec.~1988.
-\bibitem{ref_ba} A.-L.~Barab\'asi and R.~Albert, ``Emergence of scaling in random networks,'' \emph{Science}, vol.~286, no.~5439, pp.~509--512, 1999.
-\bibitem{ref_itut_g652d} ITU-T Recommendation G.652, \emph{Characteristics of a single-mode optical fibre and cable (G.652.D)}, 2016.
-\bibitem{ref_bofuss} E.~L.~Fernandes \emph{et~al.}, ``The Road to BOFUSS: The Basic OpenFlow Userspace Software Switch,'' \emph{J.\ Netw.\ Comput.\ Appl.}, vol.~165, 2020.
-\bibitem{ref_80211n} IEEE Std 802.11n-2009, \emph{Enhancements for Higher Throughput}, Oct.~2009.
-\bibitem{ref_80211ac} IEEE Std 802.11ac-2013, \emph{Enhancements for Very High Throughput (VHT)}, Dec.~2013.
-\bibitem{ref_80211ax} IEEE Std 802.11ax-2021, \emph{Enhancements for High-Efficiency WLAN}, May~2021.
+\bibitem{ref_ba} A.-L.~Barab\'asi and R.~Albert, ``Emergence of scaling in random networks,'' \emph{Science}, vol.~286, no.~5439, pp.~509--512, Oct.~1999.
+\bibitem{ref_bofuss} E.~L.~Fernandes, E.~Rojas, J.~Alvarez-Horcajo, Z.~L.~Kis, D.~Sanvito, N.~Bonelli, C.~Cascone, and C.~E.~Rothenberg, ``The road to BOFUSS: The basic OpenFlow userspace software switch,'' \emph{J.\ Netw.\ Comput.\ Appl.}, vol.~165, Art.~no.~102685, Sep.~2020.
 \bibitem{ref_ns3} NS-3 Consortium, \emph{ns-3.40 Discrete-Event Network Simulator}, 2023.
-\bibitem{ref_rfc5052} M.~Watson \emph{et~al.}, ``Forward Error Correction (FEC) Building Block,'' IETF RFC~5052, Aug.~2007.
-\bibitem{ref_ampdu} D.~Skordoulis \emph{et~al.}, ``IEEE~802.11n MAC frame aggregation mechanisms for next-generation high-throughput WLANs,'' \emph{IEEE Wireless Commun.}, vol.~15, no.~1, pp.~40--47, Feb.~2008.
-\bibitem{ref_cusum} E.~S.~Page, ``Continuous inspection schemes,'' \emph{Biometrika}, vol.~41, no.~1/2, pp.~100--115, 1954.
-\bibitem{ref_sdn_mcast} L.~Bondan \emph{et~al.}, ``SDN-enabled multicast routing and traffic engineering: A survey,'' \emph{IEEE Commun.\ Surveys Tuts.}, placeholder, 2022.
 \end{thebibliography}
 
-% ==============================================================================
-% CLEARLY SEPARATED ONLINE SUPPLEMENTARY MATERIAL (OUTSIDE 14-PAGE LIMIT)
-% ==============================================================================
-\clearpage
-\twocolumn[{%
-\begin{center}
-\fbox{\parbox{0.96\textwidth}{\centering\small
-\textbf{IEEE Xplore Online Supplementary Material Outline ($\sim$6.0~pp., Outside 14.00-Page Main Paper Limit)}\\
-\footnotesize Contains complete line-by-line proofs of Theorems~1--4 (\texttt{Appendices~S-A} to \texttt{S-D}) and secondary NS-3 parameter-sensitivity tables (\texttt{Appendix~S-E}).
-}}
-\end{center}
-\vspace{8pt}
-}]
-\appendices
-\renewcommand{\thesectiondis}{S-\Alph{section}}
-\renewcommand{\thesection}{S-\Alph{section}}
+\begin{IEEEbiographynophoto}{Matthew Robinson}
+received the M.Eng.\ degree in digital communications and electronics in 2014 and the Ph.D.\ degree in engineering in 2026, both from the University of Hertfordshire, Hatfield, U.K. He is currently a Research Fellow with the School of Physics, Engineering and Computer Science, University of Hertfordshire. His research interests include 6G communications, software-defined networking, software-defined radio, satellite communications, machine learning, and video broadcasting systems.
+\end{IEEEbiographynophoto}
 
-\section{Full Proof of Theorem~1 (Dual-Codec Sizing, \texttt{VBR-3}, and \texttt{Option~B})}
-\blueprintbox{\textbf{Supplement Budget:} $\sim$1.2~pp. \textbf{Contents:} Full line-by-line derivations of Binomial/KL/Chernoff tail bounds for \texttt{RS\_256} ($N{\le}255$) and sub-block interleaving; RaptorQ reception overhead; \texttt{VBR-3} fixed-symbol coalescing dominance inequality and systematic $p_{50}=\tau_{\mathrm{wire}}$ proof; \texttt{Option~B} zero-TCAM invariance.}
-
-\section{Full Proof of Theorem~2 (Guarded Conformal Calibration and \texttt{CG-QC})}
-\blueprintbox{\textbf{Supplement Budget:} $\sim$1.3~pp. \textbf{Contents:} CTMC variance bound; Wilks+Burst finite-sample tolerance proof; self-scaling conformal step regret bound; Binomial CUSUM finite-time settling derivation ($T_{\mathrm{hold}}=4\text{~s}, T_{90\%}=8\text{~s}$); $O(S L_{\max})$ MCKP DP optimality and anti-windup stability.}
-
-\section{Full Proof of Theorem~3 (Upstream Pruning, CIDR Bounds, and WAN Decoupling)}
-\blueprintbox{\textbf{Supplement Budget:} $\sim$1.1~pp. \textbf{Contents:} Inductive proof of post-order $k_i^{\max}(v,t)$ optimality; strict \texttt{Mode~1} $\le$ \texttt{Mode~0} $\le$ \texttt{N2+} $\le$ \texttt{Oracle Static x*\%} cost ordering; $\popcount$-based dyadic prefix decomposition establishing the scale-free hub TCAM bound; WAN RTT decoupling.}
-
-\section{Full Proof of Theorem~4 (Zero-Cal CTMC/Renewal-Reward MIMO and Dominance)}
-\blueprintbox{\textbf{Supplement Budget:} $\sim$1.4~pp. \textbf{Contents:} \texttt{Lemma~2} CTMC residual-idle overlap derivation; $2(N_{\mathrm{retry}}{+}1)$-state Markov renewal-reward A-MPDU goodput closed form; 3D-SINR $(\mathrm{MCS}_u^*, N_{\mathrm{ss},u}^*)$ MIMO amplification factor across 802.11a/n/ac/ax; rigorous Pareto exteriority proofs over \texttt{N1*}--\texttt{N7a/b}.}
-
-\section{Secondary NS-3 Parameter-Sensitivity Tables}
-\blueprintbox{\textbf{Supplement Budget:} $\sim$1.0~pp. \textbf{Contents:} Deferred secondary parameter-sensitivity tables from NS-3.40 \texttt{Exp~6}: \texttt{CG-QC} unicast-floor slider sweeps ($\rho_{\mathrm{floor}} \in [0.10, 0.40]$), hysteresis window sensitivity, and additional Topology-Zoo / codec boundary sensitivity matrices.}
+\begin{IEEEbiographynophoto}{Pandelis Kourtessis}
+is a Professor of Cognitive Networks and the Associate Dean for Research and Enterprise at the University of Hertfordshire, Hatfield, U.K. His research portfolio includes projects funded by FP7, H2020, ESA, UKRI, the ICS, and industry. He is the author of over 200 peer-reviewed publications, with his work featured in journals, magazines, white papers, and international workshops. He led an impact case study on a next-generation video broadcasting system developed in collaboration with BBC Research and Development and Global Invacom Group Ltd., resulting in two international patents, a joint press release, and an invitation from IEEE BCS SG to contribute to a service amendment to the IEEE~802.11 standard. He has served as the General Chair, Co-Chair, and Programme Committee Member for IEEE events, as well as on scientific committees and expert panels for European technology platforms and Networks of Excellence.
+\end{IEEEbiographynophoto}
 
 \end{document}

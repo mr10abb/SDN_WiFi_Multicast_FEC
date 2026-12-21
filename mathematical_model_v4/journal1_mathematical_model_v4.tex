@@ -1,0 +1,795 @@
+\RequirePackage[T1]{fontenc}
+\documentclass[journal,10pt,twocolumn]{IEEEtran}
+
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{mathtools}
+\usepackage{bm}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{cite}
+\usepackage[ruled,vlined,linesnumbered]{algorithm2e}
+\SetAlgoNlRelativeSize{-1}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}{Proposition}
+\newtheorem{lemma}{Lemma}
+\newtheorem{corollary}{Corollary}
+\newtheorem{definition}{Definition}
+\newtheorem{remark}{Remark}
+
+\DeclareMathOperator{\popcount}{popcount}
+\DeclareMathOperator{\clip}{clip}
+\DeclareMathOperator{\Var}{Var}
+\DeclareMathOperator{\Cov}{Cov}
+\DeclareMathOperator{\rank}{rank}
+\DeclareMathOperator{\rowspan}{rowspan}
+\DeclareMathOperator{\RREF}{RREF}
+\DeclareMathOperator{\Desc}{Desc}
+\DeclareMathOperator{\TV}{d_{\mathrm{TV}}}
+
+\newcommand{\one}{\text{\textbf{1}}}
+\newcommand{\zero}{\text{\textbf{0}}}
+
+\begin{document}
+
+\title{Mathematical Formulation (Version~4): Subspace-Projection Partial Recovery, Standards-Aligned FECFRAME and Dual Feedback Airtime, and Non-Stationary 900\,s Joint Wired--Wireless Dynamics for Bx-SDN}
+
+\author{Canonical Mathematical Specification --- Journal~1 (Version~4)}
+
+\markboth{}{}
+
+\maketitle
+
+\begin{abstract}
+Version~4 of the self-contained mathematical model is presented for Bx-SDN, an OpenFlow-controlled wired switching fabric executing adaptive Application-Layer Forward Error Correction (AL-FEC) pruning over unmodified commodity IEEE~802.11 Access Points (APs) for ubiquitous multicast User Datagram Protocol (UDP) applications. Every workload, framing, coding, telemetry, ingress-control, and wireless PHY/MAC quantity is derived strictly from standardised protocol parameters without empirical calibration offsets. Preserving all preceding notation, Lemmas~1--2, Corollaries~1--4, and Propositions~1--11, Version~4 introduces three new propositions with complete proofs: (i)~Proposition~12 formalises exact $\mathrm{GF}(2^8)$ Gauss--Jordan Reduced Row-Echelon Form (RREF) subspace-projection partial recovery for RFC~6330 RaptorQ (including virtual zero-padding rows), proves its necessary-and-sufficient invariance condition with zero false-decode propagation, establishes payload-width structural invariance, contrasts single-block MDS non-salvage against Reed--Solomon interleaved sub-block salvage, and derives exact application-level Frame Packet Delivery Ratio (FramePDR) and Keyframe PDR (KFPDR) survival expressions; (ii)~Proposition~13 specifies byte-exact IETF FECFRAME framing (4\,B source trailer, 3\,B ADUI length recovery, and 8\,B repair header) and derives IEEE~802.11 OFDM symbol-aligned airtime comparing 96\,B compound RFC~3550/3611 RTCP-XR telemetry against 14\,B/40\,B compact event-triggered UDP feedback with $O(1)$ saturation at $K_{\mathrm{target}}=30$; and (iii)~Proposition~14 formulates a uniform 900\,s (15\,min) non-stationary doubly-stochastic joint wired--wireless process encompassing dynamic AP activation and failover, two-timescale hidden and exposed interference, 260\,s RFC~3376 IGMPv3 versus 18\,s soft-state dead-branch overhang integrals, clean-zone versus impaired-zone unicast goodput decomposition across leaf--spine fabrics, 80\,ms metro WAN-RTT outage deficits, a two-dimensional regime-of-dominance boundary across twelve competing architectures, and cumulative 900\,s integrals in gigabytes and outage-seconds. All new propositions and core regressions are independently cross-verified by standalone Python Monte Carlo and algebraic oracle suites.
+\end{abstract}
+
+% ============================================================================
+\section{System Architecture, Notation, and Preserved Foundations}
+\label{sec:topology}
+% ============================================================================
+
+Let $\mathcal{G} = (\mathcal{V}, \mathcal{E})$ denote a directed wired Software-Defined Networking (SDN) switching fabric comprising OpenFlow-capable switches $\mathcal{V}$ and directed inter-switch links $\mathcal{E} \subseteq \mathcal{V} \times \mathcal{V}$ with capacities $\{B_e\}_{e \in \mathcal{E}}$ (bps). A logically centralised controller monitors topology state and installs match-action entries across all $v \in \mathcal{V}$. Let $\mathcal{S} = \{1, \dots, S\}$ be the set of concurrent multicast UDP flows, each entering $\mathcal{G}$ over an ingress link $e_{\mathrm{in}}(i) = (\mathrm{tx}_i, v_{\mathrm{src}}(i))$ after AL-FEC encoding and cumulative layer stamping at either an integrated sender or an edge Virtual Network Function (VNF) $\mathrm{tx}_i$. Let $\mathcal{A} = \{1, \dots, A\}$ denote commodity, unmodified Layer-2 IEEE~802.11 APs (operating without AP firmware modification, onboard OpenFlow agents, or multicast-to-unicast conversion), each attached to an egress switch port $(v_{\mathrm{eg}}(j), p_{\mathrm{eg}}(j))$ and serving groupcast frames at configured PHY mode $\mathrm{MCS}_{\mathrm{mc},j}$ (rate $R_{\mathrm{phy},j}^{\mathrm{mc}}$) without MAC-layer Automatic Repeat reQuest (ARQ).
+
+Including co-located unicast-only APs $\mathcal{A}_{\mathrm{uc}}$, the full AP set $\mathcal{A}_{\mathrm{all}} = \mathcal{A} \cup \mathcal{A}_{\mathrm{uc}}$ induces a symmetric carrier-sense conflict graph $\mathcal{G}_{\mathrm{cs}} = (\mathcal{A}_{\mathrm{all}}, \mathcal{E}_{\mathrm{cs}})$ connecting co-channel APs within mutual Clear Channel Assessment (CCA) range, defining contention neighbourhood $\mathcal{N}_{\mathrm{cs}}(j) = \{j\} \cup \{j' \in \mathcal{A}_{\mathrm{all}} : (j,j') \in \mathcal{E}_{\mathrm{cs}}\}$ and active multicast subset $\mathcal{N}_{\mathrm{mc}}(j) = \mathcal{N}_{\mathrm{cs}}(j) \cap \mathcal{A}$. For wireless User Equipment hosts (UEs) $\mathcal{U} = \{1, \dots, U\}$, host $u$ associates with AP $\phi(u,t) \in \mathcal{A}$ and subscribes to flow subset $\Psi(u,t) \subseteq \mathcal{S}$ at time $t$, yielding active cohort $\mathcal{U}_{i,j}(t) = \{u \in \mathcal{U} : i \in \Psi(u,t) \land \phi(u,t) = j\}$, reporting host set $\mathcal{U}_j(t) = \bigcup_{i \in \mathcal{S}} \mathcal{U}_{i,j}(t)$, active per-AP flows $\mathcal{S}_j(t) = \{i \in \mathcal{S} : |\mathcal{U}_{i,j}(t)| > 0\}$, and active per-flow APs $\mathcal{A}_i(t) = \{j \in \mathcal{A} : |\mathcal{U}_{i,j}(t)| > 0\}$. Table~\ref{tab:notation} consolidates the primary preserved and Version~4 notation, and Table~\ref{tab:preserved_props} summarises the preserved theoretical results (Propositions~1--11) whose numbering is retained verbatim.
+
+\begin{table*}[!t]
+\centering
+\caption{Summary of Primary Mathematical Notation (Preserved Parameters and Version~4 Additions)}
+\label{tab:notation}
+\scriptsize
+\setlength{\tabcolsep}{3.8pt}
+\renewcommand{\arraystretch}{1.04}
+\begin{tabular}{@{}l p{0.285\textwidth} l p{0.285\textwidth}@{}}
+\toprule
+\textbf{Symbol} & \textbf{Definition} & \textbf{Symbol} & \textbf{Definition} \\
+\midrule
+$\mathcal{G}=(\mathcal{V},\mathcal{E})$ & Directed wired SDN switch fabric and link set &
+$\mathcal{S},\mathcal{A},\mathcal{U}$ & Multicast flows ($i$), unmodified APs ($j$), and UEs ($u$) \\
+$\mathcal{G}_{\mathrm{cs}},\mathcal{N}_{\mathrm{cs}}(j),\mathcal{N}_{\mathrm{mc}}(j)$ & Conflict graph, co-channel, and multicast neighbours &
+$\mathcal{U}_{i,j}(t),\mathcal{A}_i(t),\mathcal{S}_j(t)$ & Cohort, active per-flow APs, and active per-AP flows \\
+$T_{w,i}, S_{\mathrm{sym},i}, T$ & Block window (s) and encoding symbol size (bits; bytes $T$) &
+$K_{\mathrm{pkt},i}, K_i, R_{\max,i}$ & Source datagrams, source symbols, repair pool cap \\
+$G_{\mathrm{src},i}, G_{\mathrm{fec},i}, m_{\mathrm{pack}}$ & Symbols per source/repair datagram and packing count &
+$P_{\mathrm{fail},i}^{\mathrm{FEC}}(\delta_{\mathrm{sym}})$ & AL-FEC failure kernel with $(\kappa_{\mathrm{fec},i}, \beta_{\mathrm{fec},i})$ \\
+$r_i^*, r_i^{\mathrm{KL}}, r_i^{\mathrm{Ch}}$ & Exact Binomial-tail, KL, and Chernoff repair counts &
+$\epsilon_{\mathrm{blk},i}, \gamma_i$ & Post-FEC block failure SLA and spatial quantile \\
+$\mathcal{B}_{i,n}, L_{\max,i}, C_i(k)$ & Cumulative repair layer $n$, count, and total repairs &
+$\Lambda_{i,n}, W, \chi_{\mathrm{rw},j}$ & $W$-bit maskable layer header ID and rewrite flag \\
+$T_{\mathrm{fb},\min}, T_{\mathrm{fb},\max}, \Delta l_{\mathrm{trig},i}$ & Alert/heartbeat periods and surge-trigger threshold &
+$K_{\mathrm{target}}, \pi_{\mathrm{fb},j}(t)$ & Dense-cohort reporting cap (30 in Version~4) and rate \\
+$\Delta r_{i,j}, l_{i,j}^{\mathrm{peak}}, z_{i,j}$ & Conformal offset, peak loss ref., clean-epoch streak &
+$\bar{\rho}_{\mathrm{mc},\mathcal{D}}, \rho_{\mathrm{uc},\min,\mathcal{D}}$ & Domain multicast ceiling and 20\% unicast floor \\
+$\chi_{\mathrm{tx,cap},i}, k_i^{\mathrm{root}}, k_{\mathrm{head},i}$ & Sender capping flag, root max layer, ingress headroom &
+$d_{\mathrm{int},j}, \bar{T}_{\mathrm{on},j}, \chi_{\mathrm{CCA},j}$ & Interference duty, burst mean, CCA flag $\{0,1\}$ \\
+$\rho_{\mathrm{int},j}, \rho_{\mathrm{admin},j}, \rho_{\mathrm{mc},j}$ & Interference, beacon, and multicast airtime fractions &
+$\rho_{\mathrm{fb},j}, \rho_{\mathrm{uc},j}, R_{\mathrm{eff},j}^{\mathrm{uc}}$ & Feedback/unicast airtime and renewal goodput \\
+$\mathcal{C}, N_{\max}^{\mathrm{RS}}, B_{\mathrm{sub}}^{\mathrm{RS}}$ & Codec set, RS cap (255), interleaved sub-blocks &
+$\pi_{\mathrm{codec},i}, \Delta K_{\mathrm{hyst}}^{\mathrm{codec}}$ & Codec policy and hysteresis switching band \\
+\midrule
+\multicolumn{4}{@{}l}{\emph{Version~4 Additions (Propositions~12--14)}} \\
+$\mathbb{F}=\mathrm{GF}(2^8)$ & Galois field modulo $p(x)=0\text{x}11\text{D}$ ($\alpha=2$) &
+$K', S, H, W_{\mathrm{rq}}, P, P_1, L$ & RFC~6330 Table~2 dimensions ($L=K'+S+H$) \\
+$\bm{A}_{\mathrm{rx}}(\mathcal{I}_{\mathrm{rx}}), \bm{D}_{\mathrm{rx}}$ & $M\times L$ constraint and $M\times T$ payload matrices &
+$\mathcal{P}, \mathcal{F}, \rho$ & RREF pivot columns, free columns, and rank $\rho$ \\
+$\bm{g}_{\mathrm{enc}}(\mathrm{ISI})^{\top}, \bm{w}_{\mathrm{res}}(h)$ & RFC~6330 generator row and free-column residual &
+$m_h^{\mathrm{alg}}, \mathcal{R}^{\mathrm{alg}}(\mathcal{I}_{\mathrm{rx}})$ & Binary recovery mask and recovered index set \\
+$M_{\mathrm{fr}}, M_{\mathrm{KF}}$ & Frame and keyframe packet counts &
+$\mathrm{FramePDR}, \mathrm{KFPDR}$ & Frame and keyframe survival probabilities \\
+$\mathrm{SBN}, \mathrm{ESI}, \mathrm{SBL}, \mathrm{Sid}$ & IETF FECFRAME header fields (4\,B src / 8\,B rep) &
+$L_{\mathrm{adu}}, s_k, \eta_{\mathrm{adui}}$ & ADU byte length, chunk count, ADUI overhead ratio \\
+$\rho_{\mathrm{fb},j}^{\mathrm{RTCP\text{-}XR}}, \rho_{\mathrm{fb},j}^{\mathrm{ET}}$ & 96\,B RTCP-XR vs.\ 14/40\,B ET-UDP airtime &
+$T_{\mathrm{sim}}, \tau_{\mathrm{warm}}$ & Uniform 900\,s horizon and 15\,s warmup \\
+$\bm{Q}_j(t), \tau_{\mathrm{mix},j}(t)$ & Non-homogeneous CTMC generator and mixing time &
+$T_{\mathrm{GMI}}, T_{\mathrm{stale}}$ & RFC~3376 timeout (260\,s) and soft-state lease (18\,s) \\
+$\mathcal{A}_{\mathrm{cln}}(t), \mathcal{A}_{\mathrm{imp}}(t)$ & Clean-zone and impaired-zone AP partition &
+$\bar{u}=U/A, \Delta l_{\mathrm{spatial}}$ & Subscriber density and inter-AP loss spread \\
+$\Omega_{\mathrm{Bx\text{-}SDN}}, \mathrm{RTT}_{\mathrm{WAN}}$ & 2D dominance region and metro WAN RTT (80\,ms) &
+$\mathcal{G}_{\mathrm{uc}}^{\mathrm{cum}}, \Delta\mathcal{G}_{\mathrm{wired}}^{\mathrm{cum}}, \mathcal{O}_{\mathrm{SLA}}^{\mathrm{cum}}$ & Cumulative 900\,s integrals ([GB], [GB], [s]) \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{table*}[!t]
+\centering
+\caption{Concise Summary of Preserved Theoretical Foundations (Propositions~1--11, Retained Verbatim)}
+\label{tab:preserved_props}
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\renewcommand{\arraystretch}{1.08}
+\begin{tabular}{@{}c p{0.23\textwidth} p{0.28\textwidth} p{0.37\textwidth}@{}}
+\toprule
+\textbf{Prop.} & \textbf{Short Title} & \textbf{Core Hypothesis / Formulation} & \textbf{Established Guarantee} \\
+\midrule
+1 & KL \& Chernoff Repair Bounds & Symmetric grouping $G_i$, kernel $(\kappa_{\mathrm{fec},i},\beta_{\mathrm{fec},i})$, split $\theta\in(0,1)$ & $r_i^*\le r_i^{\mathrm{KL}}\le r_i^{\mathrm{Ch}}$ non-asymptotically; CLT margin $O(\sqrt{K_{\mathrm{pkt},i}})$. \\
+2 & Guarded Conformal Outage Bound & Scale-invariant $\kappa_{\mathrm{conf},i}^*$, Step~1a change-point, Step~1b decay & Finite-time outage ceiling $\epsilon_{\mathrm{blk},i}+O((1+D_{M,i,j})/M)$; zero stationary burst bias; $O(\ln\Delta r_0)$ post-burst settling. \\
+3 & Unified Policy~CG-QC \& DP & Domain cap $\bar{\rho}_{\mathrm{mc},\mathcal{D}}$, margin $\mu_{\mathrm{guard},\mathcal{D}}>0$, floor $\rho_{\mathrm{uc},\min,\mathcal{D}}$ & Exact uncongested pass-through; $\rho_{\mathrm{uc},\mathcal{D}}>\rho_{\mathrm{uc},\min,\mathcal{D}}$; anti-windup monotonicity; exact Bellman DP complexity. \\
+4 & $W$-Bit Dyadic CIDR Compression & Contiguous $\Lambda_{i,n}=\Lambda_{\mathrm{base},i}+(n-1)$, $D_{v,i}(t)$ thresholds & Unaligned $\le 1+2D_{v,i}\lfloor\log_2 L_{\max,i}\rfloor$; aligned exact $1+\sum_d\popcount(\kappa_d)$ valid MSB CIDR rules. \\
+5 & Markov Renewal Unicast Goodput & $2\times 2$ CTMC segment survival $\bm{M}_c$, A-MPDU depth $B$, retry limit & Exact active-medium rate $R_{\mathrm{eff},j}^{\mathrm{uc}}$; closed-form limit under $\chi_{\mathrm{CCA},j}=1$; $\Delta BW_{\mathrm{uc},j}=\Delta\rho\,R_{\mathrm{eff},j}^{\mathrm{uc}}$. \\
+6 & Soft-State Lease De-Biasing & $T_{\mathrm{stale},i}>T_{\mathrm{fb},\max}+\tau_{\mathrm{jit},\max}$, dual-mode alert $\chi_{\mathrm{err},u}$ & Zero survivorship bias ($\mathcal{U}_{i,j}^{\mathrm{srv}}=\mathcal{U}_{i,j}$); quantile error $<\Delta l_{\mathrm{trig},i}$; naive short-window inflation factor. \\
+7 & Multi-Codec \& Zero-TCAM Switch & $\mathcal{C}=\{\mathrm{RS}_{256},\mathrm{RQ},\mathrm{LDPC},\mathrm{XOR}_{2\mathrm{D}}\}$, 2-bit \texttt{codec\_id} & $\mathrm{RS}_{256}$ dominates below $\min(255-R, K_{\mathrm{cross}}^{\mathrm{CPU}})$; $\mathrm{RQ}$ avoids splitting above 255; $\Delta N_{\mathrm{TCAM}}^{\mathrm{codec}}=0$ switching. \\
+8 & VBR Chunking, MIMO \& Latency & ADU burstiness $\Pi_{\mathrm{VBR}}>1$, PHY $\psi\in\{\texttt{11a/n/ac/ax}\}$ & Chunking+packing $<$ virtual zero-pad $<$ max-pad; dynamic $(m^\star,n_{\mathrm{ss}}^\star)$ step-down; $D_{\mathrm{ADU}}^{(q)}=\tau_{\mathrm{wire}}$ for $q\le 1-l$. \\
+9 & Pareto Dominance vs.\ Static FEC & Heterogeneous multi-AP/epoch matrix $\Omega_i$ & Strictly exterior to static frontier $\{\alpha_{\mathrm{static}}\ge 0\}$; oracle $r_{i,\mathrm{static}}^\star$ wastes airtime; matched $r_{i,\mathrm{static}}^{\mathrm{eq}}$ breaches SLA. \\
+10 & Topology \& WAN Decoupling & Weighted graph $\mathcal{G}$, G.652.D link delays $\tau_e$, hub $\deg_{\mathrm{out}}(v)$ & Universal pruning dominance; TCAM $\le 1+\min(\deg_{\mathrm{out}}^{\mathcal{T}_i},L_{\max})(\lfloor\log_2 L_{\max}\rfloor+1)$; $\ge\lceil 2\tau_{\mathrm{WAN}}/T_{w,i}\rceil$ WAN deficits. \\
+11 & NACK-ARQ, 802.11aa \& Ctrl Scale & Cohort cap $\pi_{\mathrm{fb},j}$, NACK-ARQ, GCR-UR/BA comparators & Finite crossover $N_{\mathrm{UE}}^{\mathrm{cross}}$ vs.\ hybrid NACK; GCR-UR $\ge 2\times$ airtime blow-up; $O(1)$-UE controller compute. \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+% ============================================================================
+\section{Preserved AL-FEC Sizing, Multi-Codec Taxonomy, and Wireless Model}
+\label{sec:preserved_fec_phy}
+% ============================================================================
+
+\subsection{Packetised AL-FEC Sizing, Tail Bounds, and Burst Overdispersion}
+
+Each multicast UDP flow $i \in \mathcal{S}$ of rate $R_{\mathrm{src},i}$ (bps) partitions traffic into non-overlapping source blocks of duration $T_{w,i} > 0$\,s containing $K_{\mathrm{pkt},i} = \lceil R_{\mathrm{src},i} T_{w,i} / (G_{\mathrm{src},i} S_{\mathrm{sym},i}) \rceil$ systematic datagrams ($K_i = G_{\mathrm{src},i} K_{\mathrm{pkt},i} \le K_{\max,i}^{\mathrm{FEC}}$ source symbols, $K_{\max}^{\mathrm{RQ}} = 56{,}403$) and a repair pool of $R_{\max,i}$ datagrams ($G_{\mathrm{fec},i}$ symbols each). Under causal interleaved pacing ($\chi_{\mathrm{causal,pace}} = 1$), systematic packets of block $w$ stream uniformly over $[wT_{w,i}, (w+1)T_{w,i})$ while repair packets of block $w-1$ interleave across the same interval.
+
+Upon collecting $M_{\mathrm{sym}} = G_{\mathrm{src},i} M_{\mathrm{src}} + G_{\mathrm{fec},i} M_{\mathrm{fec}}$ distinct symbols (surplus $\delta_{\mathrm{sym}} = M_{\mathrm{sym}} - K_i$), decoding fails with probability
+\begin{equation}
+\label{eq:fec_kernel}
+P_{\mathrm{fail},i}^{\mathrm{FEC}}(\delta_{\mathrm{sym}}) =
+\begin{cases}
+1, & \delta_{\mathrm{sym}} < 0, \\
+\min\!\bigl(1,\; \kappa_{\mathrm{fec},i} 10^{-\beta_{\mathrm{fec},i}(\delta_{\mathrm{sym}} + 1)}\bigr), & \delta_{\mathrm{sym}} \ge 0,
+\end{cases}
+\end{equation}
+with systematic RaptorQ modelled by $(\kappa_{\mathrm{fec},i}=1, \beta_{\mathrm{fec},i}=2)$ and ideal MDS codes by $\beta_{\mathrm{fec},i}\to\infty$. Under decoupled asymmetric source/repair grouping $(G_{\mathrm{src},i}, G_{\mathrm{fec},i})$ and erasure rates $(l_{\mathrm{src}}, l_{\mathrm{fec}}) \in [0,1)^2$, independent Binomial arrivals yield block failure probability
+\begin{align}
+\label{eq:p_blk_asym}
+&\mathcal{P}_{\mathrm{blk},i}^{\mathrm{ind}}(r, l_{\mathrm{src}}, l_{\mathrm{fec}}) \nonumber\\
+&\quad = \sum_{m_s=0}^{K_{\mathrm{pkt},i}}\sum_{m_f=0}^{r} \binom{K_{\mathrm{pkt},i}}{m_s}(1-l_{\mathrm{src}})^{m_s}l_{\mathrm{src}}^{K_{\mathrm{pkt},i}-m_s} \nonumber\\
+&\qquad \times \binom{r}{m_f}(1-l_{\mathrm{fec}})^{m_f}l_{\mathrm{fec}}^{r-m_f} \nonumber\\
+&\qquad \times P_{\mathrm{fail},i}^{\mathrm{FEC}}\bigl(G_{\mathrm{src},i}m_s + G_{\mathrm{fec},i}m_f - K_i\bigr).
+\end{align}
+Under symmetric grouping ($G_{\mathrm{src},i}=G_{\mathrm{fec},i}=G_i$, $l_{\mathrm{src}}=l_{\mathrm{fec}}=l$, $N_{\mathrm{pkt}}=K_{\mathrm{pkt},i}+r$), Vandermonde convolution collapses~\eqref{eq:p_blk_asym} to $\mathcal{P}_{\mathrm{blk},i}(r,l) = \sum_{m=0}^{N_{\mathrm{pkt}}}\binom{N_{\mathrm{pkt}}}{m}(1-l)^m l^{N_{\mathrm{pkt}}-m} P_{\mathrm{fail},i}^{\mathrm{FEC}}(G_i(m-K_{\mathrm{pkt},i}))$, defining minimal repair count $r_i^*(l;\epsilon_{\mathrm{blk},i}) = \min\{r \in \{0,\dots,R_{\max,i}\} : \mathcal{P}_{\mathrm{blk},i}(r,l) \le \epsilon_{\mathrm{blk},i}\}$. For newly joined or mobile cold-start hosts observing $E_{\mathrm{obs},u,i}(t)$ erasures in $N_{\mathrm{obs},u,i}(t)$ systematic datagrams under a conjugate $\operatorname{Beta}(\alpha_{0,i}, \beta_{0,i})$ prior ($\alpha_{u,i} = \alpha_{0,i} + E_{\mathrm{obs},u,i}$, $\beta_{u,i} = \beta_{0,i} + N_{\mathrm{obs},u,i} - E_{\mathrm{obs},u,i}$), marginalising $l$ yields the Beta-Binomial posterior predictive failure probability
+\begin{align}
+\label{eq:beta_binom}
+\mathcal{P}_{\mathrm{blk},u,i}^{\mathrm{BB}}(r;t) &= \sum_{m=0}^{K_{\mathrm{pkt},i}+r}\binom{K_{\mathrm{pkt},i}+r}{m} P_{\mathrm{fail},i}^{\mathrm{FEC}}\bigl(G_i(m{-}K_{\mathrm{pkt},i})\bigr) \nonumber\\
+&\quad \times \frac{\operatorname{B}\bigl(\alpha_{u,i}(t){+}K_{\mathrm{pkt},i}{+}r{-}m,\;\beta_{u,i}(t){+}m\bigr)}{\operatorname{B}\bigl(\alpha_{u,i}(t),\;\beta_{u,i}(t)\bigr)}.
+\end{align}
+
+For kernel split $\theta \in (0,1)$, $\delta_{0,i} = \max(0, \lceil \beta_{\mathrm{fec},i}^{-1}\log_{10}(\kappa_{\mathrm{fec},i}/(\theta\epsilon_{\mathrm{blk},i})) - 1\rceil)$, $m_{\mathrm{req},i} = K_{\mathrm{pkt},i} + \lceil \delta_{0,i}/G_i\rceil$, $\tilde{\epsilon}_i = (1-\theta)\epsilon_{\mathrm{blk},i}$, and $c_i = 2\ln(1/\tilde{\epsilon}_i)$, \textbf{Proposition~1} establishes the strict ordering $r_i^*(l;\epsilon_{\mathrm{blk},i}) \le r_i^{\mathrm{KL}}(l;\epsilon_{\mathrm{blk},i}) \le r_i^{\mathrm{Ch}}(l;\epsilon_{\mathrm{blk},i})$, where
+\begin{align}
+\label{eq:r_chernoff}
+r_i^{\mathrm{Ch}}(l;\epsilon_{\mathrm{blk},i}) &= \min\Biggl(R_{\max,i}, \nonumber\\
+&\; \left\lceil\frac{(\sqrt{c_i}+\sqrt{c_i+4(m_{\mathrm{req},i}-1)})^2}{4(1-l)}\right\rceil - K_{\mathrm{pkt},i}\Biggr),
+\end{align}
+and asymptotic scaling $\frac{l}{1-l}K_{\mathrm{pkt},i} + \frac{z_{1-\epsilon_{\mathrm{blk},i}}\sqrt{l K_{\mathrm{pkt},i}}}{1-l} + O(1)$. Under stationary two-state Continuous-Time Markov Chain (CTMC) hidden-node interference ($\lambda_{\mathrm{on},c} = 1/\bar{T}_{\mathrm{off},c}$, $\mu_{\mathrm{off},c} = 1/\bar{T}_{\mathrm{on},c}$, $\nu_c = \lambda_{\mathrm{on},c}+\mu_{\mathrm{off},c}$, duty $d_{\mathrm{int},c}=\lambda_{\mathrm{on},c}/\nu_c$), \textbf{Lemma~1} proves exact intra-block erasure variance inflation $\Var_{\mathrm{CTMC}}(E_{\mathrm{blk}}) = N_{\mathrm{pkt}}l_u(1-l_u) + 2(p_1-p_0)^2 d_{\mathrm{int},c}(1-d_{\mathrm{int},c}) e^{(\mu_{\mathrm{off},c}-\lambda_{\mathrm{on},c})\tau}\sum_{s=1}^{N_{\mathrm{pkt}}-1}(N_{\mathrm{pkt}}-s)\varrho_i^s$ ($\varrho_i = e^{-\nu_c\Delta t_{\mathrm{pkt},i}}$), demonstrating why causal interleaved pacing lowers burst correlation.
+
+\subsection{Multi-Codec Taxonomy, Variable-Size Framing, and Multi-Standard MIMO}
+
+Four packet-level AL-FEC codecs $\mathcal{C} = \{\mathrm{RS}_{256}, \mathrm{RQ}, \mathrm{LDPC}, \mathrm{XOR}_{2\mathrm{D}}\}$ operate over $K_{\mathrm{eff}}$ source symbols, $R$ repair symbols, and symbol size $T$ bytes: (i)~systematic $\mathrm{RS}_{256}$ over $\mathrm{GF}(2^8)$ (RFC~5510/6865~\cite{ref:rfc5510,ref:rfc6865}) splits above $N_{\max}^{\mathrm{RS}}=255$ into $B_{\mathrm{sub}}^{\mathrm{RS}} = \lceil (K_{\mathrm{eff}}+R)/255 \rceil$ interleaved sub-blocks of sizes $(K_b, R_b)$, yielding coupon-collector block failure $1-\prod_{b=1}^{B_{\mathrm{sub}}^{\mathrm{RS}}}(1 - P_{\mathrm{blk}}^{\mathrm{MDS}}(K_b, R_b))$; (ii)~systematic RaptorQ (RFC~6330/6681~\cite{ref:rfc6330,ref:rfc6681}) encodes a unified single block ($B_{\mathrm{sub}}^{\mathrm{RQ}}=1$, $K_{\max}^{\mathrm{RQ}}=56{,}403$) with inactivation failure floor $\min(1, 0.85 \cdot 0.567^{(R-e)^+})$ for $e \le R$; (iii)~LDPC-staircase (RFC~5170) incurs sparse peeling overhead $\delta_{\mathrm{ovh}}^{\mathrm{LDPC}}(K_{\mathrm{eff}}) \approx c_1 K_{\mathrm{eff}}^{-1/2}+c_2$; and (iv)~2D row/column XOR (SMPTE~2022-1) suffers irreducible $2\times 2$ stopping sets.
+
+Balancing $\mathrm{RS}_{256}$'s cubic $\mathrm{GF}(2^8)$ elimination against RaptorQ's setup plus linear-inactivation cost, per-block CPU decode complexity across $\mathcal{C}$ is parameterised symbolically (for erased count $e$ and symbol byte size $T$) as
+\begin{align}
+\label{eq:tdec_codecs}
+\mathcal{T}_{\mathrm{dec}}^{(\mathrm{RS})} &= c_{\mathrm{inv}}^{\mathrm{RS}}\frac{e^3}{(B_{\mathrm{sub}}^{\mathrm{RS}})^2} + c_{\mathrm{gf}}^{\mathrm{RS}}\frac{e K_{\mathrm{eff}}}{B_{\mathrm{sub}}^{\mathrm{RS}}}T, \nonumber\\
+\mathcal{T}_{\mathrm{dec}}^{(\mathrm{RQ})} &= c_{\mathrm{setup}}^{\mathrm{RQ}} + c_{\mathrm{lin}}^{\mathrm{RQ}} K_{\mathrm{eff}} T + c_{\mathrm{inact}}^{\mathrm{RQ}} e^2, \nonumber\\
+\mathcal{T}_{\mathrm{dec}}^{(\mathrm{LDPC})} &= c_{\mathrm{xor}}^{\mathrm{LDPC}}\bar{d}_{\mathrm{deg}} K_{\mathrm{eff}} T, \quad
+\mathcal{T}_{\mathrm{dec}}^{(\mathrm{XOR}_{2\mathrm{D}})} = c_{\mathrm{xor}}^{2\mathrm{D}} K_{\mathrm{eff}} T,
+\end{align}
+yielding a unique positive CPU crossover $K_{\mathrm{cross}}^{\mathrm{CPU}}(l, T)$ alongside field ceiling $K_{\mathrm{cross}}^{\mathrm{field}}(R) = 255 - R$. Head-end policy $\pi_{\mathrm{codec},i} \in \{\texttt{AUTO}, \texttt{HARD\_RS}_{256}, \texttt{HARD\_RQ}\}$ drives an in-band 2-bit codec identifier with hysteresis band $\Delta K_{\mathrm{hyst}}^{\mathrm{codec}}$ around $\min(K_{\mathrm{cross}}^{\mathrm{field}}, K_{\mathrm{cross}}^{\mathrm{CPU}})$ and repair-frame packing $m_{\mathrm{pack}} = \min(\lfloor L_{\mathrm{MTU}}/\hat{L}_{\mathrm{app},i}\rfloor, m_{\max})$, compressing repair airtime by
+\begin{equation}
+\label{eq:coal_ratio}
+\frac{\rho_{\mathrm{fec}}^{\mathrm{coal}}(m_{\mathrm{pack}})}{\rho_{\mathrm{fec}}^{\mathrm{uncoal}}} = \frac{\lceil R_{\mathrm{sym}}/m_{\mathrm{pack}}\rceil}{R_{\mathrm{sym}}}\cdot\frac{T_{\mathrm{PPDU}}(m_{\mathrm{pack}}L_{\mathrm{app}}^{(s)})}{T_{\mathrm{PPDU}}(L_{\mathrm{app}}^{(s)})}
+\end{equation}
+with zero TCAM/FlowMod churn (\textbf{Proposition~7}). For variable-size Application Data Units (ADUs) $\{L_k\}_{k=1}^{K_{\mathrm{adu}}}$ with peak-to-mean burstiness $\Pi_{\mathrm{VBR}} = L_{\max}/\bar{L} > 1$, \textbf{Proposition~8} proves the strict airtime hierarchy $\rho_{\mathrm{mc}}^{\mathrm{chunk}} < \rho_{\mathrm{mc}}^{\mathrm{vzp}} < \rho_{\mathrm{mc}}^{\mathrm{pad}}$ (fixed-symbol chunking with repair packing strictly outperforming virtual zero-padding and physical max-padding), establishes per-UE dynamic IEEE~802.11 (\texttt{11a/n/ac/ax}, with High-Efficiency $\tau_{\mathrm{sym}}^{\mathrm{HE}} = 13.6\,\mu\text{s}$) spatial-stream selection maximising renewal goodput under $\Gamma_u(t;n_{\mathrm{ss}}) = \Gamma_{u,1}(t) - 10\log_{10}(n_{\mathrm{ss}}) - \kappa_{\mathrm{cond},u}(n_{\mathrm{ss}}-1)$, and proves zero-hold systematic pass-through latency $D_{\mathrm{ADU}}^{(q)} = \tau_{\mathrm{wire}}$ for all $q \le 1-l$ with mean $\tau_{\mathrm{wire}} + l[\frac{1}{2}T_{\mathrm{blk}}(K_{\mathrm{eff}}-1)/K_{\mathrm{eff}} + \tau_{\mathrm{rep,tail}} + \tau_{\mathrm{cpu}}^{(c)}]$ and bounded recovery tail $\le T_{\mathrm{blk}} + \tau_{\mathrm{wire}} + \tau_{\mathrm{rep,tail}} + \tau_{\mathrm{cpu}}^{(c)} \le D_{\max}$.
+
+\subsection{IEEE~802.11 PPDU Airtime, CTMC Overlap, and Unicast Goodput}
+
+For PHY format $\psi$ with preamble $\tau_{\mathrm{pre}}^{(\psi)}$, OFDM symbol duration $\tau_{\mathrm{sym}}^{(\psi)}$, service and tail bits $S_{\mathrm{srv}}^{(\psi)}, S_{\mathrm{tail}}^{(\psi)}$, and extension $\tau_{\mathrm{ext}}$, a PSDU of $L_{\mathrm{psdu}}$ bits at rate $R_{\mathrm{phy}}$ occupies exact duration
+\begin{align}
+\label{eq:ppdu_gen}
+\tau_{\mathrm{ppdu}}^{(\psi)}(L_{\mathrm{psdu}}, R_{\mathrm{phy}}) &= \tau_{\mathrm{pre}}^{(\psi)} + \tau_{\mathrm{ext}} \nonumber\\
+&\quad + \tau_{\mathrm{sym}}^{(\psi)}\!\left\lceil\frac{S_{\mathrm{srv}}^{(\psi)} + L_{\mathrm{psdu}} + S_{\mathrm{tail}}^{(\psi)}}{R_{\mathrm{phy}}\,\tau_{\mathrm{sym}}^{(\psi)}}\right\rceil.
+\end{align}
+On channel $c=c(j)$ with transition matrix $\bm{P}_c(\Delta t)$ and carrier-sensing flag $\chi_{\mathrm{CCA},j} \in \{0,1\}$, \textbf{Lemma~2} gives the offset-dependent interference overlap probability (for $d_{\mathrm{int},c} \in (0,1)$)
+\begin{align}
+\label{eq:p_ov_offset}
+&P_{\mathrm{ov}}(\tau_{\mathrm{seg}}; \Delta t, \chi_{\mathrm{CCA},j}) \nonumber\\
+&\quad = 1 - \bigl[(1-d_{\mathrm{int},c}) + \chi_{\mathrm{CCA},j}d_{\mathrm{int},c}e^{-\nu_c\Delta t}\bigr]e^{-\tau_{\mathrm{seg}}/\bar{T}_{\mathrm{off},c}},
+\end{align}
+and the expected in-$\mathrm{OFF}$ transmission duration vector $\bm{\tau}_{\mathrm{off},c}(\tau)$ conditioned on initial state $X_c(t_0) \in \{\mathrm{OFF}, \mathrm{ON}\}$. Defining $\tilde{\tau}_j(\tau) = \tau$ for $\chi_{\mathrm{CCA},j}=0$ and $\tau_{\mathrm{off},c(j),0}(\tau)$ for $\chi_{\mathrm{CCA},j}=1$, and uninterrupted idle expectation $\tilde{\tau}_{\mathrm{idle},j}(\tau_{\mathrm{ifs}}) = \tau_{\mathrm{ifs}}$ ($\chi_{\mathrm{CCA},j}=0$) or $\bar{T}_{\mathrm{off},c}(e^{\tau_{\mathrm{ifs}}/\bar{T}_{\mathrm{off},c}}-1)$ ($\chi_{\mathrm{CCA},j}=1$), normalised airtime occupancy comprises $\rho_{\mathrm{int},j} = \chi_{\mathrm{CCA},j} d_{\mathrm{int},c(j)}$, beacon overhead $\rho_{\mathrm{admin},j} = \sum_{j'\in\mathcal{N}_{\mathrm{cs}}(j)}[\tilde{\tau}_{\mathrm{idle},j}(\tau_{\mathrm{PIFS}})+\tilde{\tau}_j(\tau_{\mathrm{bcn},j'})]/I_{b,j'}$, multicast occupancy
+\begin{align}
+\label{eq:rho_mc_sdn}
+\rho_{\mathrm{mc},j}^{\mathrm{SDN}}(t) &= \sum_{j'\in\mathcal{N}_{\mathrm{mc}}(j)}\sum_{i\in\mathcal{S}_{j'}(t)} T_{w,i}^{-1}\Bigl[K_{\mathrm{pkt},i}\tilde{\tau}_j(\tau_{\mathrm{src},i,j'}{+}\tau_{\mathrm{mac},j'}) \nonumber\\
+&\qquad + C_i\bigl(k_{i,j'}(t)\bigr)\tilde{\tau}_j(\tau_{\mathrm{fec},i,j'}{+}\tau_{\mathrm{mac},j'})\Bigr],
+\end{align}
+(writing $\tau_{\mathrm{mac},j'} = \tau_{\mathrm{mac,mc},j'}$), flooded static baseline $\rho_{\mathrm{mc},j}^{\mathrm{base}} = |\mathcal{N}_{\mathrm{mc}}(j)|\sum_{i\in\mathcal{S}} T_{w,i}^{-1}[K_{\mathrm{pkt},i}\tilde{\tau}_j(\tau_{\mathrm{src},i,j}{+}\tau_{\mathrm{mac},j}) + r_{i,\mathrm{static}}\tilde{\tau}_j(\tau_{\mathrm{fec},i,j}{+}\tau_{\mathrm{mac},j})]$, feedback occupancy $\rho_{\mathrm{fb},j}(t)$, and residual co-channel unicast airtime
+\begin{align}
+\label{eq:rho_uc}
+\rho_{\mathrm{uc},j}(t) &= \max\bigl(0,\; 1 - \rho_{\mathrm{int},j} - \rho_{\mathrm{admin},j} \nonumber\\
+&\qquad\quad - \rho_{\mathrm{mc},j}(t) - \rho_{\mathrm{fb},j}(t)\bigr).
+\end{align}
+Using $2\times 2$ sub-stochastic CTMC segment-survival matrices $\bm{M}_c(\tau;e_0,e_1)$ across RTS/CTS, preamble, $B$-subframe A-MPDU, and Block-ACK/ACK, \textbf{Proposition~5} yields the exact Markov renewal-reward active-medium unicast goodput $R_{\mathrm{eff},j}^{\mathrm{uc}}$ (collapsing to closed-form $b_{\mathrm{att},0}/(\tau_{\mathrm{idle,eff}}+\tau_{\mathrm{tx},0}+\bar{W}_{\mathrm{uc}}\tau_{\mathrm{slot,eff}})$ under $\chi_{\mathrm{CCA},j}=1$) and reclaimed unicast bandwidth $\Delta BW_{\mathrm{uc},j}(t) = [(\rho_{\mathrm{mc},j}^{\mathrm{base}} - \rho_{\mathrm{mc},j}^{\mathrm{SDN}}(t)) - \rho_{\mathrm{fb},j}(t)]R_{\mathrm{eff},j}^{\mathrm{uc}}$. \textbf{Corollary~1} establishes linear multi-flow scaling (and affine consolidated-feedback scaling), and \textbf{Corollary~3} defines the SLA-vs-static crossover loss $l_{\mathrm{cross},i}(\alpha_{\mathrm{static},i}, \epsilon_{\mathrm{blk},i}) = \sup\{l\in[0,1): r_i^*(l;\epsilon_{\mathrm{blk},i}) \le \alpha_{\mathrm{static},i}K_{\mathrm{pkt},i}\}$.
+
+\subsection{Preserved 3D Multi-Floor Propagation and Mobility Model}
+
+Mapping deployment geometry directly into per-UE error probabilities $(p_{\mathrm{err},u}^{(0)}, p_{\mathrm{err},u}^{(\mathrm{int})})$, each UE $u$ at floor $f_u(t)$ and 3D position $\bm{x}_u(t) = (x_u(t), y_u(t), z_u(t))$ relative to ceiling AP $j$ at $\bm{x}_{\mathrm{AP},j}$ has floor separation $\Delta f_{u,j} = |f_u - f_{\mathrm{AP},j}|$, horizontal distance $d_{2\mathrm{D},u,j}$, and slant range $d_{3\mathrm{D},u,j} = \sqrt{d_{2\mathrm{D},u,j}^2 + (z_u - z_{\mathrm{AP},j})^2}$. Same-floor LOS probability $P_{\mathrm{LOS}}(d_{2\mathrm{D}})$ follows 3GPP~TR~38.901 \emph{InH-MixedOffice} piecewise-exponential decay; cross-floor links ($\Delta f_{u,j}\ge 1$) force NLOS and incur ITU-R~P.1238 slab loss $L_{\mathrm{fl}}(\Delta f) = \one\{\Delta f\ge 1\}(L_{\mathrm{fl},1} + \kappa_{\mathrm{fl}}(\Delta f - 1))$. Total path loss combines $PL_{\chi}(d_{3\mathrm{D}}, f_c)$, $L_{\mathrm{fl}}(\Delta f)$, Gudmundson spatially correlated log-normal shadow fading $\Cov(S_{\mathrm{SF}}(\bm{x}), S_{\mathrm{SF}}(\bm{x}')) = \sigma_{\mathrm{SF},\chi}^2 \exp(-\|\bm{x}-\bm{x}'\|_2/d_{\mathrm{corr},\chi})$, and Nakagami-$m$ fading gain $G_{\mathrm{mp},u,j} \sim \operatorname{Gamma}(m_{u,j}, 1/m_{u,j})$. Mobile speed, azimuth, and vertical pitch $q_u \in \{v_u, \theta_u, \varphi_u\}$ evolve via stationary 3D Gauss--Markov autoregression $q_u(t+\Delta t_{\mathrm{mob}}) = \alpha_{\mathrm{GM}} q_u(t) + (1-\alpha_{\mathrm{GM}})\bar{q}_u + \sqrt{1-\alpha_{\mathrm{GM}}^2}\,\xi_{q,u}(t)$ preserving variance $\sigma_{\xi,q}^2$.
+
+% ============================================================================
+\section{Preserved Control Plane, Prefix Compression, and Baselines}
+\label{sec:preserved_control}
+% ============================================================================
+
+Repair layers $\mathcal{B}_{i,1}, \dots, \mathcal{B}_{i,L_{\max,i}}$ ($C_i(k)=\sum_{n=1}^k|\mathcal{B}_{i,n}|$) share a single repair multicast group $\mathcal{M}_{i,\mathrm{fec}}$ while stamping contiguous $W$-bit identifiers $\Lambda_{i,n} = \Lambda_{\mathrm{base},i} + (n-1)$ in an OpenFlow-maskable header field (IPv4 \texttt{OFPXMT\_OFB\_IPV4\_SRC} with $W=32$, IPv6 \texttt{OFPXMT\_OFB\_IPV6\_SRC} with $W=128$, or L4 UDP source port with $W=16$). Under event-triggered dual-mode feedback with trigger $\chi_{\mathrm{err},u}(t) = \one\{\exists i \in \Psi_j(u,t): \hat{e}_{u,i}(t)>0 \lor |\hat{l}_{u,i}(t)-l_{u,i}^{\mathrm{rep}}(t)|\ge\Delta l_{\mathrm{trig},i}\}$, clean hosts send heartbeats at slow period $T_{\mathrm{fb},\max}$ while alerted hosts send dithered diagnostics at fast period $T_{\mathrm{fb},\min}$. Soft-state lease expiry $T_{\mathrm{stale},i} > T_{\mathrm{fb},\max} + \tau_{\mathrm{jit},\max}$ prevents survivorship bias with quantile discrepancy $< \Delta l_{\mathrm{trig},i}$ (\textbf{Proposition~6}).
+
+To guarantee $O(1)$ uplink overhead as $|\mathcal{U}_j(t)|\to\infty$, sampling obeys
+\begin{equation}
+\label{eq:pi_fb_cap}
+\pi_{\mathrm{fb},j}(t) = \min\!\left(1,\; \frac{K_{\mathrm{target}}}{\max\bigl(1, |\mathcal{U}_j(t)|\bigr)}\right).
+\end{equation}
+Sorting active hosts by burst-aware repair demand $\hat{r}_{u,i}^{\mathrm{req}}(t_m)$ and selecting the Wilks upper-confidence order index $k_\gamma^{\mathrm{conf}}(n)$ rejects extreme-loss outlier nodes outside the protected $\gamma_i$-subcohort $\mathcal{U}_{i,j}^{(\gamma_i)}(t_m)$. Guarded conformal calibration combines scale-invariant gain $\kappa_{\mathrm{conf},i}^* = \eta_{\mathrm{up},i}\epsilon_{\mathrm{blk},i}R_{\max,i}$, Binomial false-alarm change-point contraction (Step~1a), and clean-streak / symbol-surplus geometric decay (Step~1b, $\beta_{\mathrm{dec},i} = 1 - 10^{-\Delta t/T_{90\%,i}}$), achieving finite-time outage compliance and $O(\ln\Delta r_0)$ post-burst settling (\textbf{Proposition~2}).
+
+On each co-channel contention domain $\mathcal{D}$ with available airtime $A_{\mathrm{avail},\mathcal{D}}(t_m) = 1 - \rho_{\mathrm{int},\mathcal{D}}(t_m) - \rho_{\mathrm{admin},\mathcal{D}} - \rho_{\mathrm{fb},\mathcal{D}}(t_m)$, stability margin $\mu_{\mathrm{guard},\mathcal{D}} \in (0,1)$, and unicast service floor $\rho_{\mathrm{uc},\min,\mathcal{D}} = 0.20$, Policy~CG-QC enforces
+\begin{align}
+\label{eq:rho_bar_mc}
+\bar{\rho}_{\mathrm{mc},\mathcal{D}}(t_m) &= \max\Bigl(0,\; \min\bigl(\rho_{\max,\mathcal{D}}, \nonumber\\
+&\quad (1-\mu_{\mathrm{guard},\mathcal{D}})A_{\mathrm{avail},\mathcal{D}}(t_m) - \rho_{\mathrm{uc},\min,\mathcal{D}}\bigr)\Bigr).
+\end{align}
+When Stage~1 layer demands $k_{i,j}^{\mathrm{QC}}(t_m)$ fit within the discretised budget $A_{\max,\mathcal{D}}(t_m)$, Stage~2 passes them through unmodified; under congestion, Stage~2 solves the SLA-capped Multiple-Choice Knapsack Problem (MCKP) via Bellman dynamic programming with conditional conformal anti-windup ($\delta_{m,i,j}^{\mathrm{aw}}=0$ whenever throttled with $\bar{e}_{i,j}^{(\gamma_i)}>\epsilon_{\mathrm{blk},i}$), strictly preserving $\rho_{\mathrm{uc},\mathcal{D}}(t_m) > 0.20$ (\textbf{Proposition~3}).
+
+Along each $\tau_e$-weighted shortest-path distribution tree $\mathcal{T}_i(t) = (\mathcal{V}_i(t),\mathcal{E}_i(t))$ ($\tau_e = \eta_{\mathrm{duct}}d_e/(c/n_g) + L_{\mathrm{wire}}/R_{\mathrm{link},e} + \tau_{\mathrm{fabric}} + \tau_{\mathrm{queue},e}$, ITU-T G.652.D~\cite{ref:itu_g652d}), post-order layer propagation sets $k_i^{\max}(v,t) = \max_{j \in \Desc_i(v,t)} k_{i,j}(t)$ and root demand $k_i^{\mathrm{root}}(t) = k_i^{\max}(v_{\mathrm{src}}(i),t)$. Both unsignalled black-box sender operation ($\chi_{\mathrm{tx,cap},i}=0$, emitting $R_{\max,i}$) and northbound-signalled capped operation ($\chi_{\mathrm{tx,cap},i}=1$, emitting $C_i(\min(L_{\max,i}, k_i^{\mathrm{root}}+k_{\mathrm{head},i}))$) strictly dominate edge-only dropping in wired load, with headroom $k_{\mathrm{head},i}\ge\Delta k_{\max,i}$ eliminating northbound latency deficits (\textbf{Corollary~2}). Aligning $\Lambda_{\mathrm{base},i} \equiv 0 \pmod{2^{\lceil\log_2 L_{\max,i}\rceil}}$ compresses switch rules to exactly $1 + \sum_{d=1}^{D_{v,i}(t)}\popcount(\kappa_d)$ descending-priority MSB CIDR entries under Make-Before-Break cookie replacement (\textbf{Proposition~4}, OpenFlow~1.3~\cite{ref:onf_ts025}), bounding hub switches independently of $|\mathcal{V}|$ and decoupling local OpenFlow burst reaction ($\tau_{\mathrm{ctrl,loc}}+\tau_{\mathrm{TCAM}}$) from remote WAN delays (\textbf{Proposition~10}). Propositions~9, 11, and Corollary~4 establish strict Pareto exteriority over oracle-tuned static FEC, spatial-tailoring dominance over sender-adaptive FEC and 802.1Q VLAN architectures, dominance over reactive NACK-ARQ~\cite{ref:rfc5740}, RFC~6085 M2U~\cite{ref:rfc6085}, and IEEE~802.11aa GCR~\cite{ref:ieee80211}, and $O(1)$-UE controller compute complexity. Algorithm~\ref{alg:ctrl_v4} summarises the unified Version~4 per-epoch control loop executing across all active domains and flows.
+
+\begin{algorithm}[!t]
+\scriptsize
+\DontPrintSemicolon
+\SetAlgoLined
+\caption{Unified Version~4 Bx-SDN Control Loop and Make-Before-Break $W$-Bit Prefix Compiler}
+\label{alg:ctrl_v4}
+\KwIn{Graph $\mathcal{G}=(\mathcal{V},\mathcal{E})$, flows $\mathcal{S}$, domains $\{\mathcal{D}\}$, aligned bases $\Lambda_{\mathrm{base},i}$, AP ports $\{(v_{\mathrm{eg}}(j), p_{\mathrm{eg}}(j))\}_{j\in\mathcal{A}}$, lease $T_{\mathrm{stale}}$.}
+\tcp{Boot: priority-1 rule matching 224.0.0.0/4 $\to$ DROP on every $v\in\mathcal{V}$}
+Ingest dual telemetry reports (96\,B RTCP-XR or 14/40\,B ET-UDP, cap $K_{\mathrm{target}}{=}30$); prune hosts silent $>T_{\mathrm{stale}}$ ($\approx 18\,\mathrm{s}$ vs.\ 260\,s IGMPv3)\;
+Compute Wilks order index $k_\gamma^{\mathrm{conf}}(n)$ rejecting extreme-loss outliers; update $\bar{e}_{i,j}^{(\gamma_i)}(t_m)$, streak $z_{i,j}(t_m)$, and guarded conformal offset $\Delta r_{i,j}(t_m)$ (Prop.~2) with anti-windup (Prop.~3)\;
+Compute Stage~1 SLA layer demands $k_{i,j}^{\mathrm{QC}}(t_m)$\;
+\ForEach{co-channel contention domain $\mathcal{D}$}{
+    Evaluate $\bar{\rho}_{\mathrm{mc},\mathcal{D}}(t_m)$ via~\eqref{eq:rho_bar_mc} ($\rho_{\mathrm{uc},\min}{=}0.20$) and budget $A_{\max,\mathcal{D}}(t_m)$\;
+    \eIf{$\sum_{(i,j)\in\mathcal{P}_{\mathcal{D}}} a_{i,j}(k_{i,j}^{\mathrm{QC}}) \le A_{\max,\mathcal{D}}$}{
+        $k_{i,j}(t_m) \leftarrow k_{i,j}^{\mathrm{QC}}(t_m)$\quad (exact uncongested pass-through)\;
+    }{
+        Solve SLA-capped MCKP via Bellman DP to obtain $k_{i,j}(t_m) \leftarrow k_{i,j}^{\mathrm{CG}}(t_m)$\;
+    }
+}
+\ForEach{flow $i \in \mathcal{S}$}{
+    \lIf{$\mathcal{A}_i(t_m) = \emptyset$}{remove flow-$i$ entries; signal cap $0$ if $\chi_{\mathrm{tx,cap},i}{=}1$; \textbf{continue}}
+    Build $\tau_e$-weighted tree $\mathcal{T}_i(t_m)$, compute $k_i^{\max}(v,t_m)$ and $k_i^{\mathrm{root}}(t_m)$; signal northbound cap if $\chi_{\mathrm{tx,cap},i}{=}1$\;
+    \ForEach{switch $v \in \mathcal{V}_i(t_m)$}{
+        Add base $\mathcal{M}_{i,0}$ rule ($\text{cookie}_m$); extract thresholds $0 < \kappa_1 < \dots < \kappa_D = k_i^{\max}(v,t_m)$\;
+        Compile $\sum_{d=1}^D \popcount(\kappa_d)$ aligned CIDR entries at priority $(1000-d)$ ($\text{cookie}_m$); barrier; delete obsolete $\text{cookie}_{m-1}$\;
+    }
+}
+\end{algorithm}
+
+% ============================================================================
+\section{Proposition~12: $\mathrm{GF}(2^8)$ RREF Subspace-Projection Partial Recovery}
+\label{sec:prop12}
+% ============================================================================
+
+Conventional all-or-nothing (AoN) RFC~6330 decoders (e.g., standard inactivation implementations) abort immediately whenever total received distinct symbols satisfy $|\mathcal{I}_{\mathrm{rx}}| < K$ or the constraint matrix is rank-deficient ($\rank(\bm{A}_{\mathrm{rx}}) < L$), discarding all intact repair packets even when a subset of erased source symbols is uniquely determined by the received equations. This section formalises exact $\mathrm{GF}(2^8)$ Gauss--Jordan RREF subspace-projection partial recovery, aligned identically with the native systematic RFC~6330 engine over $\mathbb{F} = \mathrm{GF}(2^8)$ modulo the primitive polynomial $p(x) = x^8 + x^4 + x^3 + x^2 + 1$ ($0\text{x}11\text{D}$, primitive element $\alpha = 2$).
+
+\subsection{Exact RFC~6330 Constraint Matrix Assembly}
+
+For source block symbol count $K \in \{1, \dots, 56{,}403\}$ and symbol width $T \ge 1$ bytes, RFC~6330 Table~2 selects the smallest padded count $K' \ge K$ together with systematic index $J$ and dimensions $(S, H, W_{\mathrm{rq}})$, yielding intermediate symbol count $L = K' + S + H$, permanent-inactivation count $P = L - W_{\mathrm{rq}}$, smallest prime $P_1 \ge P$, $U = P - H$, $B = W_{\mathrm{rq}} - S$, and virtual zero-padding count $K_{\mathrm{pad}} = K' - K \ge 0$. (In particular, since Table~2 begins at $K'=10$, every small block $K < 10$ and every non-tabulated $K < K'$ incurs $K_{\mathrm{pad}} > 0$.)
+
+The top precode matrix $\bm{A}_{\mathrm{pre}} \in \mathbb{F}^{(S+H)\times L}$ stacks the LDPC constraints (rows $0,\dots,S-1$) and HDPC constraints (rows $S,\dots,S+H-1$):
+\begin{enumerate}
+    \item \emph{LDPC1, $\bm{I}_S$, and LDPC2:} For each column $c \in \{0,\dots,B-1\}$ with $a = 1 + \lfloor c/S \rfloor$ and $b = c \bmod S$, unity entries are XORed into rows $b$, $(b+a)\bmod S$, and $(b+2a)\bmod S$; columns $B,\dots,W_{\mathrm{rq}}-1$ form $\bm{I}_S$; and for each row $r \in \{0,\dots,S-1\}$ with $c_0 = r \bmod P$ and $c_1 = (c_0+1)\bmod P$, unity entries are XORed into columns $W_{\mathrm{rq}}+c_0$ and $W_{\mathrm{rq}}+c_1$.
+    \item \emph{Linear-Time HDPC ($\bm{M}_T\boldsymbol{\Gamma}$) and $\bm{I}_H$:} Letting $M_{\mathrm{hd}} = K' + S = L - H$, columns $c = M_{\mathrm{hd}}-1$ down to $0$ follow the exact backward $\mathbb{F}$ recurrence initialised at $v_{M_{\mathrm{hd}}-1}[r] = \alpha^r$ ($r \in \{0,\dots,H-1\}$) and updated via $\bm{v}_c = \alpha\bm{v}_{c+1} + \bm{e}_{r_1(c)} + \bm{e}_{r_2(c)}$, where $y = c+1$, $r_1(c) = \operatorname{Rand}(y,6,H)$, and $r_2(c) = (r_1(c) + \operatorname{Rand}(y,7,H-1) + 1)\bmod H$ (with RFC~6330 Section~5.3.5.1 pseudorandom function $\operatorname{Rand}$). Columns $M_{\mathrm{hd}},\dots,L-1$ form $\bm{I}_H$.
+\end{enumerate}
+
+For any Internal Symbol Index $\mathrm{ISI} \in \mathbb{Z}_{\ge 0}$, the RFC~6330 tuple $(d,a,b,d_1,a_1,b_1)$ and generator map $\operatorname{LTEnc}$ produce column indices $\mathcal{J}(\mathrm{ISI}) \subseteq \{0,\dots,L-1\}$, defining binary generator row vector $\bm{g}_{\mathrm{enc}}(\mathrm{ISI}) \in \mathbb{F}^L$ with entry $q$ equal to $\bigoplus_{idx \in \mathcal{J}(\mathrm{ISI})} \one\{idx = q\}$. Source symbols $h \in \{0,\dots,K-1\}$ use $\mathrm{ISI}=h$, virtual zero-padding rows $p \in \{K,\dots,K'-1\}$ use $\mathrm{ISI}=p$ with zero payload, and received repair symbols with external Encoding Symbol Identifier $\mathrm{ESI} \ge K$ map to internal index
+\begin{equation}
+\label{eq:rq_isi_shift}
+\mathrm{ISI}(\mathrm{ESI}) = \mathrm{ESI} + (K' - K).
+\end{equation}
+Given deduplicated received index set $\mathcal{I}_{\mathrm{rx}} = \mathcal{I}_{\mathrm{sys}} \cup \mathcal{I}_{\mathrm{rep}}$ ($\mathcal{I}_{\mathrm{sys}} \subseteq \{0,\dots,K-1\}$, $\mathcal{I}_{\mathrm{rep}} \subseteq \{K, K+1, \dots\}$) and erased systematic set $\mathcal{H} = \{0,\dots,K-1\}\setminus\mathcal{I}_{\mathrm{sys}}$, stacking all $M = S + H + |\mathcal{I}_{\mathrm{sys}}| + (K'-K) + |\mathcal{I}_{\mathrm{rep}}|$ constraints produces
+\begin{align}
+\label{eq:rq_arx_drx}
+\bm{A}_{\mathrm{rx}}(\mathcal{I}_{\mathrm{rx}}) &=
+\begin{bmatrix}
+\bm{A}_{\mathrm{pre}} \\
+\bm{G}_{\mathrm{sys}}(\mathcal{I}_{\mathrm{sys}}) \\
+\bm{G}_{\mathrm{pad}} \\
+\bm{G}_{\mathrm{rep}}(\mathcal{I}_{\mathrm{rep}})
+\end{bmatrix} \in \mathbb{F}^{M\times L}, \nonumber\\
+\bm{D}_{\mathrm{rx}} &=
+\begin{bmatrix}
+\zero_{(S+H)\times T} \\
+\bm{S}(\mathcal{I}_{\mathrm{sys}}) \\
+\zero_{(K'-K)\times T} \\
+\bm{Y}(\mathcal{I}_{\mathrm{rep}})
+\end{bmatrix} \in \mathbb{F}^{M\times T},
+\end{align}
+satisfying the consistent linear system $\bm{A}_{\mathrm{rx}}\bm{C}^{\star} = \bm{D}_{\mathrm{rx}}$, where $\bm{C}^{\star}\in\mathbb{F}^{L\times T}$ is the true intermediate-symbol matrix generated at encoding and every true source symbol obeys $\bm{s}_h^{\star\top} = \bm{g}_{\mathrm{enc}}(h)^{\top}\bm{C}^{\star}$.
+
+\begin{algorithm}[!t]
+\scriptsize
+\DontPrintSemicolon
+\SetAlgoLined
+\caption{Stage~2 $\mathrm{GF}(2^8)$ Gauss--Jordan RREF Subspace-Projection Partial Decoder}
+\label{alg:rref_partial}
+\KwIn{Constraint system $[\bm{A}_{\mathrm{rx}} \mid \bm{D}_{\mathrm{rx}}] \in \mathbb{F}^{M\times (L+T)}$ from~\eqref{eq:rq_arx_drx}, $\mathcal{I}_{\mathrm{sys}}$, generator rows $\{\bm{g}_{\mathrm{enc}}(h)\}_{h=0}^{K-1}$.}
+\KwOut{Recovery mask $\bm{m}\in\{0,1\}^K$, rank $\rho$, recovered symbols $\{\hat{\bm{s}}_h : m_h=1\}$.}
+Initialise $\pi[0..L-1] \leftarrow -1$, $\rho \leftarrow 0$, $m_h \leftarrow \one\{h\in\mathcal{I}_{\mathrm{sys}}\}$\;
+\For{$c = 0$ \KwTo $L-1$}{
+    \lIf{$\rho \ge M$}{\textbf{break}}
+    Find smallest $p \in \{\rho,\dots,M-1\}$ with $A_{p,c} \neq 0$; \lIf{none}{\textbf{continue}}
+    Swap rows $\rho$ and $p$ in $\bm{A}_{\mathrm{rx}}$ (cols $c..L-1$) and $\bm{D}_{\mathrm{rx}}$ (if $T\ge 1$)\;
+    Scale row $\rho$ by $A_{\rho,c}^{-1} \in \mathbb{F}$ in both $\bm{A}_{\mathrm{rx}}[c..L-1]$ and $\bm{D}_{\mathrm{rx}}$\;
+    \For{$r = 0$ \KwTo $M-1$, $r \neq \rho$}{
+        $\alpha \leftarrow A_{r,c}$; \lIf{$\alpha = 0$}{\textbf{continue}}
+        Row $r \leftarrow$ Row $r \oplus \alpha\cdot$ Row $\rho$ in $\bm{A}_{\mathrm{rx}}[c..L-1]$ and $\bm{D}_{\mathrm{rx}}$\;
+    }
+    $\pi[c] \leftarrow \rho$; $\rho \leftarrow \rho + 1$\;
+}
+\ForEach{erased systematic index $h \in \mathcal{H} = \{0,\dots,K-1\}\setminus\mathcal{I}_{\mathrm{sys}}$}{
+    $\bm{w} \leftarrow \bm{g}_{\mathrm{enc}}(h)$; $\bm{c}_{\mathrm{cand}} \leftarrow \zero_{1\times T}$\;
+    \For{$c = 0$ \KwTo $L-1$}{
+        \If{$\pi[c] \ge 0$ \textbf{and} $w_c \neq 0$}{
+            $\alpha \leftarrow w_c$\;
+            \lIf{$T \ge 1$}{$\bm{c}_{\mathrm{cand}} \leftarrow \bm{c}_{\mathrm{cand}} \oplus \alpha\cdot\tilde{\bm{d}}_{\pi[c]}^{\top}$}
+            $\bm{w}[c..L-1] \leftarrow \bm{w}[c..L-1] \oplus \alpha\cdot\tilde{\bm{a}}_{\pi[c]}[c..L-1]^{\top}$\;
+        }
+    }
+    \If{$\bm{w} = \zero$}{
+        $m_h \leftarrow 1$; \lIf{$T\ge 1$}{$\hat{\bm{s}}_h^{\top} \leftarrow \bm{c}_{\mathrm{cand}}$}
+    }
+}
+\end{algorithm}
+
+Let $[\tilde{\bm{A}} \mid \tilde{\bm{D}}] = [\bm{E}\bm{A}_{\mathrm{rx}} \mid \bm{E}\bm{D}_{\mathrm{rx}}]$ ($\bm{E} \in \mathrm{GL}_M(\mathbb{F})$) denote the RREF produced by Algorithm~\ref{alg:rref_partial}, with rank $\rho = \rank_{\mathbb{F}}(\bm{A}_{\mathrm{rx}})$, pivot column set $\mathcal{P} = \{c \in \{0,\dots,L-1\} : \pi[c] \ge 0\}$ ($|\mathcal{P}|=\rho$), free column set $\mathcal{F} = \{0,\dots,L-1\}\setminus\mathcal{P}$ ($|\mathcal{F}|=L-\rho$), and post-reduction residual vector $\bm{w}_{\mathrm{res}}(h) = \bm{g}_{\mathrm{enc}}(h) - \sum_{c\in\mathcal{P}} g_{\mathrm{enc}}(h)_c \tilde{\bm{a}}_{\pi[c]}$.
+
+\setcounter{proposition}{11}
+\begin{proposition}[Exact $\mathrm{GF}(2^8)$ RREF Subspace-Projection Partial Recovery and Application Survival]
+\label{prop:rref_partial}
+Consider an erasure-only channel delivering consistent observations~\eqref{eq:rq_arx_drx} for an RFC~6330 RaptorQ source block of length $K$ (or an interleaved $\mathrm{RS}_{256}$ block of length $N = K+R$ in part~(d)), and let Algorithm~\ref{alg:rref_partial} denote the Stage~2 fallback whenever $|\mathcal{I}_{\mathrm{rx}}| < K$ or Stage~1 inactivation fails. Define recovered index sets $\mathcal{R}^{\mathrm{RREF}}(\mathcal{I}_{\mathrm{rx}}) = \mathcal{I}_{\mathrm{sys}} \cup \{h \in \mathcal{H} : \bm{w}_{\mathrm{res}}(h) = \zero\}$ and $\mathcal{R}^{\mathrm{AoN}}(\mathcal{I}_{\mathrm{rx}}) = \{0,\dots,K-1\}$ if $|\mathcal{I}_{\mathrm{rx}}|\ge K \land \text{Stage~1 succeeds}$, else $\mathcal{I}_{\mathrm{sys}}$, with binary masks $m_h^{\mathrm{alg}}(\mathcal{I}_{\mathrm{rx}}) = \one\{h \in \mathcal{R}^{\mathrm{alg}}(\mathcal{I}_{\mathrm{rx}})\}$ and packet recovery rate $P_{\mathrm{pkt\text{-}rec}}^{\mathrm{alg}}(\mathcal{I}_{\mathrm{rx}}) = K^{-1}|\mathcal{R}^{\mathrm{alg}}(\mathcal{I}_{\mathrm{rx}})|$. Then:
+\begin{enumerate}
+    \item \emph{(Necessity, Sufficiency, and Zero False Positives):} Across the entire affine solution space $\mathcal{S}(\mathcal{I}_{\mathrm{rx}}) = \{\bm{C}\in\mathbb{F}^{L\times T} : \bm{A}_{\mathrm{rx}}\bm{C} = \bm{D}_{\mathrm{rx}}\}$, an erased source symbol $h \in \mathcal{H}$ is uniquely invariant ($\bm{g}_{\mathrm{enc}}(h)^{\top}\bm{C} = \bm{s}_h^{\star\top}$ for all $\bm{C}\in\mathcal{S}(\mathcal{I}_{\mathrm{rx}})$) \textbf{if and only if}
+    \begin{equation}
+    \label{eq:rref_iff}
+    \bm{g}_{\mathrm{enc}}(h)^{\top} \in \rowspan_{\mathbb{F}}(\bm{A}_{\mathrm{rx}}) \iff \bm{w}_{\mathrm{res},\mathcal{F}}(h) = \zero,
+    \end{equation}
+    where $\bm{w}_{\mathrm{res},\mathcal{F}}(h)^{\top} = \bm{g}_{\mathrm{enc}}(h)_{\mathcal{F}}^{\top} - \bm{g}_{\mathrm{enc}}(h)_{\mathcal{P}}^{\top}\tilde{\bm{A}}_{\mathcal{P},\mathcal{F}}$. When~\eqref{eq:rref_iff} holds, Algorithm~\ref{alg:rref_partial} outputs $\hat{\bm{s}}_h = \bm{s}_h^{\star}$ identically (zero false-decode probability). Conversely, when $\bm{w}_{\mathrm{res},\mathcal{F}}(h) \neq \zero$, there exists an explicit nullspace vector $\bm{z}^{(f^\star)} \in \ker_{\mathbb{F}}(\bm{A}_{\mathrm{rx}})$ such that $\bm{g}_{\mathrm{enc}}(h)^{\top}(\bm{C}^\star + \bm{z}^{(f^\star)}\bm{v})$ spans all $256^T$ possible $T$-byte symbols bijectively as $\bm{v}$ ranges over $\mathbb{F}^{1\times T}$.
+    \item \emph{(Strict Dominance Over All-or-Nothing Inactivation):} Pointwise for every $\mathcal{I}_{\mathrm{rx}}$, $\mathcal{R}^{\mathrm{AoN}}(\mathcal{I}_{\mathrm{rx}}) \subseteq \mathcal{R}^{\mathrm{RREF}}(\mathcal{I}_{\mathrm{rx}})$ and
+    \begin{equation}
+    \label{eq:rref_dom}
+    P_{\mathrm{pkt\text{-}rec}}^{\mathrm{RREF}}(\mathcal{I}_{\mathrm{rx}}) \ge P_{\mathrm{pkt\text{-}rec}}^{\mathrm{AoN}}(\mathcal{I}_{\mathrm{rx}}),
+    \end{equation}
+    with strict inequality whenever $\rank_{\mathbb{F}}(\bm{A}_{\mathrm{rx}}) < L$ (or $|\mathcal{I}_{\mathrm{rx}}| < K$) yet at least one erased symbol $h \in \mathcal{H}$ lies in $\rowspan_{\mathbb{F}}(\bm{A}_{\mathrm{rx}})$ (and strictly greater expected recovery $\mathbb{E}[P_{\mathrm{pkt\text{-}rec}}^{\mathrm{RREF}}] > \mathbb{E}[P_{\mathrm{pkt\text{-}rec}}^{\mathrm{AoN}}]$ under any erasure law assigning positive probability to that event).
+    \item \emph{(Payload-Width Structural Invariance):} The rank $\rho$, pivot set $\mathcal{P}$, free set $\mathcal{F}$, residual $\bm{w}_{\mathrm{res}}(h)$, and recovery mask $m_h^{\mathrm{RREF}}(\mathcal{I}_{\mathrm{rx}})$ are strictly invariant to symbol payload width $T \ge 1$, remaining identical to the zero-payload ($T=0$) structural-only elimination mode at complexity $O(\rho M L + |\mathcal{H}|\rho L)$ $\mathbb{F}$-operations (eliminating $O((\rho M + |\mathcal{H}|\rho)T)$ buffer operations in discrete-event network simulation).
+    \item \emph{(Single-Block MDS Non-Salvage vs.\ $\mathrm{RS}_{256}$ Sub-Block Salvage):} For any single-block $(K+R, K)$ systematic MDS code ($\mathrm{RS}_{256}$ with $B_{\mathrm{sub}}^{\mathrm{RS}} = 1$), zero erased systematic symbols are uniquely determined whenever total received count satisfies $M_{\mathrm{rx}} < K$. Conversely, for $N = K+R > 255$ partitioned round-robin into $B_{\mathrm{sub}} = \lceil N/255 \rceil$ independent sub-blocks of sizes $(K_b, R_b)$ ($K_b+R_b\le 255$, received counts $M_b = M_{\mathrm{sys},b}+M_{\mathrm{rep},b}$), independent sub-block salvage recovers
+    \begin{align}
+    \label{eq:rs_part_rec}
+    P_{\mathrm{pkt\text{-}rec}}^{\mathrm{RS\text{-}part}} &= \frac{1}{K}\sum_{b=0}^{B_{\mathrm{sub}}-1}\Bigl[K_b\,\mathbb{P}(M_b\ge K_b) \nonumber\\
+    &\qquad + \mathbb{E}\bigl[M_{\mathrm{sys},b}\one\{M_b < K_b\}\bigr]\Bigr],
+    \end{align}
+    strictly exceeding all-or-nothing multi-sub-block recovery whenever $B_{\mathrm{sub}} \ge 2$ and memoryless erasure rate satisfies $l \in (0,1)$.
+    \item \emph{(Application-Level FramePDR and KFPDR Survival):} For any application frame $\mathcal{I}_{\mathrm{fr}} \subseteq \{0,\dots,K-1\}$ of $M_{\mathrm{fr}} = |\mathcal{I}_{\mathrm{fr}}|$ packets and keyframe $\mathcal{I}_{\mathrm{KF}} \subseteq \{0,\dots,K-1\}$ of $M_{\mathrm{KF}} = |\mathcal{I}_{\mathrm{KF}}|$ packets, $\mathrm{FramePDR}^{\mathrm{alg}}(\mathcal{I}_{\mathrm{fr}}) = \mathbb{E}\bigl[\prod_{h\in\mathcal{I}_{\mathrm{fr}}} m_h^{\mathrm{alg}}(\mathcal{I}_{\mathrm{rx}})\bigr]$ (and analogously $\mathrm{KFPDR}^{\mathrm{alg}}$) satisfy $\mathrm{FramePDR}^{\mathrm{RREF}} \ge \mathrm{FramePDR}^{\mathrm{AoN}}$ and $\mathrm{KFPDR}^{\mathrm{RREF}} \ge \mathrm{KFPDR}^{\mathrm{AoN}}$. Under symmetric i.i.d.\ erasures of rate $l$ over $N_{\mathrm{tx}} = K+r$ packets with AoN conditional block failure probability $p_{\mathrm{fail}}(N_{\mathrm{tx}}-e)$ given $e$ erasures, exact AoN survival is
+    \begin{align}
+    \label{eq:framepdr_aon}
+    &\mathrm{FramePDR}^{\mathrm{AoN}}(M_{\mathrm{fr}}) = 1 - \sum_{e=0}^{N_{\mathrm{tx}}} p_{\mathrm{fail}}(N_{\mathrm{tx}}-e) \nonumber\\
+    &\qquad \times l^e(1-l)^{N_{\mathrm{tx}}-e}\!\left[\binom{N_{\mathrm{tx}}}{e} - \binom{N_{\mathrm{tx}}-M_{\mathrm{fr}}}{e}\right]
+    \end{align}
+    (with $\binom{a}{e}=0$ for $e>a$), while multi-sub-block $\mathrm{RS}_{256}$ partial salvage with $m_{\mathrm{fr},b} = |\mathcal{I}_{\mathrm{fr}}\cap\mathcal{S}_b|$ across hit sub-blocks $\mathcal{B}(\mathcal{I}_{\mathrm{fr}})$ achieves exact survival
+    \begin{align}
+    \label{eq:framepdr_rspart}
+    &\mathrm{FramePDR}^{\mathrm{RS\text{-}part}}(\mathcal{I}_{\mathrm{fr}}) = \prod_{b\in\mathcal{B}(\mathcal{I}_{\mathrm{fr}})}\Biggl[1 - \sum_{e_b=R_b+1}^{N_b} l^{e_b} \nonumber\\
+    &\qquad \times (1-l)^{N_b-e_b}\!\left(\binom{N_b}{e_b} - \binom{N_b-m_{\mathrm{fr},b}}{e_b}\right)\Biggr],
+    \end{align}
+    with identical expressions holding for $\mathrm{KFPDR}$ upon substituting $M_{\mathrm{KF}}$ and $m_{\mathrm{KF},b}$.
+\end{enumerate}
+\end{proposition}
+\begin{IEEEproof}
+See Appendix~\ref{app:proof_prop12}.
+\end{IEEEproof}
+
+\begin{remark}[Near-MDS Tightness of RFC~6330 Precode vs.\ Multi-Sub-Block $\mathrm{RS}_{256}$]
+\label{rem:rq_nearmds}
+Because the $\mathrm{GF}(2^8)$ HDPC rows densely mix $K'+S$ columns, RFC~6330 behaves nearly as a single-block MDS code when $|\mathcal{I}_{\mathrm{rx}}| < K$: exact RREF salvage activates specifically on the sparse LDPC/LT linear-dependency tail (roughly $0.2\%\text{--}2.0\%$ of rank-deficient small blocks, including $|\mathcal{I}_{\mathrm{rx}}| = K$ inactivation failures) while guaranteeing zero corrupt outputs. By contrast, when $K+R>255$ forces $\mathrm{RS}_{256}$ into $B_{\mathrm{sub}}\ge 2$ independent sub-blocks, sub-block partial salvage yields multi-percentage-point FramePDR gains (Section~\ref{sec:verification}). Note also that $\bm{G}_{\mathrm{pad}}$ in~\eqref{eq:rq_arx_drx} is strictly mandatory whenever $K < K'$: omitting those rows drops rank strictly below $L$ even upon full receipt of $K$ symbols.
+\end{remark}
+
+% ============================================================================
+\section{Proposition~13: Standards-Aligned FECFRAME and Dual Feedback Airtime}
+\label{sec:prop13}
+% ============================================================================
+
+To ensure standards interoperability and fair telemetry comparison on both physical testbeds and full-stack packet simulators, Version~4 specifies byte-exact IETF FECFRAME framing (RFC~6363~\cite{ref:rfc6363}, RFC~6681~\cite{ref:rfc6681}, RFC~6865~\cite{ref:rfc6865}, and RFC~8085~\cite{ref:rfc8085} MTU discipline) alongside two interchangeable uplink telemetry protocols on UDP port~9100: compound RFC~3550~\cite{ref:rfc3550} and RFC~3611~\cite{ref:rfc3611} RTCP-XR (96\,B) and IEEE~802.11 OFDM-aligned compact event-triggered UDP (14\,B heartbeat / $16{+}24F$\,B diagnostic). Table~\ref{tab:wire_formats} summarises the exact octet layouts.
+
+\begin{table*}[!t]
+\centering
+\caption{Byte-Exact IETF FECFRAME Framing and Dual Uplink Feedback Wire Layouts (Network Byte Order, Big-Endian)}
+\label{tab:wire_formats}
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\renewcommand{\arraystretch}{1.08}
+\begin{tabular}{@{}l c l p{0.345\textwidth}@{}}
+\toprule
+\textbf{Protocol Element} & \textbf{Size} & \textbf{Standard / Port} & \textbf{Exact Octet Fields (All Multi-Byte Integers Big-Endian)} \\
+\midrule
+Source FEC Trailer & $4\,\mathrm{B}$ & RFC~6363/6681 (App.) & $[\mathrm{SBN}\,(16\mathrm{b})\,|\,\mathrm{ESI}\,(16\mathrm{b})]$ after unmodified ADU ($L_{\mathrm{adu}}{+}4\le 1472\,\mathrm{B}$, \texttt{IP\_PMTUDISC\_DONT}); $<50\,\mu\mathrm{s}$ strip. \\
+Internal ADUI Unit & $3\,\mathrm{B}$ OH & RFC~6681/6865 (Int.) & $[\mathrm{flow\_lo8}\,(8\mathrm{b})\,|\,L_{\mathrm{adu}}\,(16\mathrm{b})\,|\,\mathrm{ADU}\,|\,0\text{x}00\text{-pad}]$; zero extra wire bytes on systematic stream; exact length recovery. \\
+Repair FEC Header & $8\,\mathrm{B}$ & RFC~6681+FSSI (Rep.) & $[\mathrm{SBN}\,{|}\,\mathrm{ESI}\,{|}\,\mathrm{SBL}$ (16b ea.) $|$\,Sid(2b)$|$T(14b)$]{+}GT$\,B ($\mathrm{Sid}{\in}\{0\text{:Vand.},1\text{:RQ},2\text{:Cauchy}\}$). \\
+Compound RTCP-XR & $96\,\mathrm{B}$ & RFC~3550/3611 (:9100) & Pkt~1: $32\,\mathrm{B}$ RR ($\mathrm{PT}{=}201,\mathrm{len}{=}7$); Pkt~2: $20\,\mathrm{B}$ SDES ($\mathrm{PT}{=}202,\mathrm{len}{=}4$); Pkt~3: $44\,\mathrm{B}$ XR ($\mathrm{PT}{=}207,\mathrm{BT}{=}7$). \\
+Compact ET-UDP HB & $14\,\mathrm{B}$ & Version~4 Quiet (:9100) & \texttt{b0}(\texttt{\&0x8F=0x83}), \texttt{pad}($\neq 201$), \texttt{ue\_id}, \texttt{ap\_id}, \texttt{seq} (16b ea.), \texttt{flow\_bitmap}(32b), \texttt{rssi}(16b). \\
+Compact ET-UDP Diag & $16{+}24F\,\mathrm{B}$ & Version~4 Alert (:9100) & $16\,\mathrm{B}$ base (\texttt{b0\&0x8F=0x03}, hdr, IDs, SNR/RSSI) + $F{\times}24\,\mathrm{B}$ flow stats (loss, bursts, var, codec, rec.); $40\,\mathrm{B}$ at $F{=}1$. \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+Under RFC~6681/6865 ADUI block serialisation with symbol byte width $T \in [1, 16383]$, ADU $k$ of length $L_k$ occupies $s_k = \lceil (3 + L_k)/T \rceil$ consecutive source symbols starting at $\mathrm{ESI}_k = \sum_{q<k} s_q$, with $K_{\mathrm{sym}} = \sum_{k=0}^{K-1} s_k$ (setting $T = \max_k(L_k+3)$ yields packet-per-symbol mode $s_k=1$, $K_{\mathrm{sym}}=K$). Each repair datagram carries $G = m_{\mathrm{pack}} \ge 1$ consecutive symbols of total UDP payload $L_{\mathrm{rep}} = 8 + G T \le 1472\,\mathrm{B}$.
+
+For uplink telemetry over IEEE~802.11 with MAC+LLC/SNAP+FCS+IPv4+UDP overhead $L_{\mathrm{oh,fb}} = (38+20+8)\times 8 = 528\,\mathrm{b}$, service+tail bits $S_{\mathrm{srv}}+S_{\mathrm{tail}} = 22\,\mathrm{b}$, contention window $CW_{\min,\mathrm{fb}}$, control frame duration $\tau_{\mathrm{ACK}}$, and per-packet cycle time (from~\eqref{eq:ppdu_gen})
+\begin{align}
+\label{eq:fb_cyc}
+\tau_{\mathrm{cyc}}^{(\psi,m)}(B_{\mathrm{pld}}) &= \tau_{\mathrm{DIFS}} + \frac{CW_{\min,\mathrm{fb}}}{2}\sigma + \tau_{\mathrm{SIFS}} + \tau_{\mathrm{ACK}} \nonumber\\
+&\quad + \tau_{\mathrm{ppdu}}^{(\psi)}(L_{\mathrm{oh,fb}} + 8 B_{\mathrm{pld}}, R_{\mathrm{phy},m}),
+\end{align}
+single-flow ($F=1$) compound RTCP-XR at period $T_{\mathrm{XR}}$ (e.g., RFC~3550 minimum $5.0\,\mathrm{s}$ or fast-alert-matched $1.0\,\mathrm{s}$) and dual-mode compact ET-UDP (period $T_{\mathrm{fb},\max}=15.0\,\mathrm{s}$ when quiet, $T_{\mathrm{fb},\min}=1.0\,\mathrm{s}$ when alert duty $p_{\mathrm{trig}} \in [0,1]$ activates) incur AP-$j$ feedback airtimes (with cohort cap $K_{\mathrm{target}} = 30$ in~\eqref{eq:pi_fb_cap} and expected MAC attempts $\bar{M}_{\mathrm{fb}}$):
+\begin{align}
+\label{eq:rho_fb_xr}
+\rho_{\mathrm{fb},j}^{\mathrm{RTCP\text{-}XR}}(U_j) &= \min(U_j, K_{\mathrm{target}})\,\bar{M}_{\mathrm{fb}}\,\frac{\tau_{\mathrm{cyc}}^{(\psi,m)}(96)}{T_{\mathrm{XR}}}, \\
+\label{eq:rho_fb_et_v4}
+\rho_{\mathrm{fb},j}^{\mathrm{ET}}(U_j) &= \min(U_j, K_{\mathrm{target}})\,\bar{M}_{\mathrm{fb}}\Bigl[(1{-}p_{\mathrm{trig}})\tfrac{\tau_{\mathrm{cyc}}^{(\psi,m)}(14)}{T_{\mathrm{fb},\max}} \nonumber\\
+&\qquad\quad + p_{\mathrm{trig}}\tfrac{\tau_{\mathrm{cyc}}^{(\psi,m)}(40)}{T_{\mathrm{fb},\min}}\Bigr].
+\end{align}
+
+\begin{proposition}[FECFRAME Byte-Exact Overhead, Dual Feedback Reduction, and $O(1)$ Saturation]
+\label{prop:fecframe_feedback}
+Under the IETF FECFRAME and dual feedback specification in Table~\ref{tab:wire_formats} and~\eqref{eq:fb_cyc}--\eqref{eq:rho_fb_et_v4} (with identical $\bar{M}_{\mathrm{fb}}$ and $K_{\mathrm{target}}=30$):
+\begin{enumerate}
+    \item \emph{(Exact Framing and ADUI Recovery Overhead):} Systematic UDP payload overhead is strictly $\eta_{\mathrm{oh,src}}(L_{\mathrm{adu}}) = 4/(L_{\mathrm{adu}}+4)$ (zero extra wire bytes from 3\,B internal ADUI framing), while packed repair UDP overhead is strictly $\eta_{\mathrm{oh,rep}}(G,T) = 8/(8+GT)$ (strictly decreasing in $G=m_{\mathrm{pack}}$), guaranteeing exact length recovery of every reconstructed ADU spanning symbols $[\mathrm{ESI}_k, \mathrm{ESI}_k + s_k - 1]$ with zero IPv4 fragmentation whenever $L_{\mathrm{adu}}+4 \le 1472\,\mathrm{B}$ and $8+GT \le 1472\,\mathrm{B}$.
+    \item \emph{(Payload Bitrate and On-Air Airtime Reduction $>60\%$):} At equal reporting period ($F=1$), compact ET-UDP cuts L7 payload size by $85.42\%$ ($14$ vs.\ $96\,\mathrm{B}$) in clean state and $58.33\%$ ($40$ vs.\ $96\,\mathrm{B}$) in alert state, achieving $>60\%$ payload reduction for all $p_{\mathrm{trig}} < 0.9385$. Under dual-period operation ($T_{\mathrm{fb},\max}=15\,\mathrm{s}, T_{\mathrm{fb},\min}=1\,\mathrm{s}$), on-air IEEE~802.11 airtime satisfies $\rho_{\mathrm{fb},j}^{\mathrm{ET}}(U_j) < 0.40\,\rho_{\mathrm{fb},j}^{\mathrm{RTCP\text{-}XR}}(U_j)$ ($>60\%$ airtime reduction) if and only if
+    \begin{align}
+    \label{eq:p_crit_60}
+    p_{\mathrm{trig}} &< p_{\mathrm{crit}}(T_{\mathrm{XR}}) \nonumber\\
+    &= \frac{0.40\,\tau_{\mathrm{cyc}}(96)/T_{\mathrm{XR}} - \tau_{\mathrm{cyc}}(14)/T_{\mathrm{fb},\max}}{\tau_{\mathrm{cyc}}(40)/T_{\mathrm{fb},\min} - \tau_{\mathrm{cyc}}(14)/T_{\mathrm{fb},\max}},
+    \end{align}
+    independent of $U_j$. Under \texttt{HtMcs6} ($58.5\,\mathrm{Mbps}$, $3/4/6$ OFDM symbols for $14/40/96\,\mathrm{B}$), $p_{\mathrm{crit}}(1\,\mathrm{s}) = 0.375$ (yielding $89.2\%$ airtime reduction and $97.0\%$ payload reduction at $p_{\mathrm{trig}}=0.05$) and $p_{\mathrm{crit}}(5\,\mathrm{s}) = 0.0192$ (yielding $68.6\%$ airtime reduction at quiet state $p_{\mathrm{trig}}=0$ and $85.0\%$ payload reduction at $p_{\mathrm{trig}}=0.05$). Across multi-flow subscriptions $F \ge 1$, quiet heartbeats remain fixed at $14\,\mathrm{B}$ ($F\le 32$) while diagnostic size $16+24F\,\mathrm{B}$ stays strictly below concatenated compound RTCP-XR ($96+60(F-1)\,\mathrm{B}$) and separate reports ($96F\,\mathrm{B}$).
+    \item \emph{(Exact $O(1)$ Cohort-Cap Saturation):} For every $U_j \ge K_{\mathrm{target}} = 30$ (e.g., $U_j \in [30, 200+]$), $\min(U_j, K_{\mathrm{target}}) \equiv 30$, locking both $\rho_{\mathrm{fb},j}^{\mathrm{ET}}(U_j)$ and $\rho_{\mathrm{fb},j}^{\mathrm{RTCP\text{-}XR}}(U_j)$ identically to constant $O(1)$ ceilings independent of cell density $U_j$.
+\end{enumerate}
+\end{proposition}
+\begin{IEEEproof}
+See Appendix~\ref{app:proof_prop13}.
+\end{IEEEproof}
+
+Table~\ref{tab:ofdm_fb} records the verified IEEE~802.11 OFDM symbol counts across three representative MCS profiles (`HtMcs6`, `HtMcs0`, and 802.11ax `HeMcs0` with $13.6\,\mu\text{s}$ HE symbols).
+
+\begin{table}[!t]
+\centering
+\caption{Verified OFDM Symbol Alignment and Per-Cycle Airtime for Dual Uplink Feedback ($F=1$, $L_{\mathrm{oh,fb}}=528\,\mathrm{b}$, $S_{\mathrm{srv}}+S_{\mathrm{tail}}=22\,\mathrm{b}$)}
+\label{tab:ofdm_fb}
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\renewcommand{\arraystretch}{1.08}
+\begin{tabular}{@{}l c c c c@{}}
+\toprule
+\textbf{PHY Profile ($\tau_{\mathrm{pre}}, \tau_{\mathrm{sym}}$)} & \textbf{Metric} & \textbf{14\,B HB} & \textbf{40\,B Diag} & \textbf{96\,B XR} \\
+\midrule
+\texttt{HtMcs6} ($36\,\mu\mathrm{s}, 4.0\,\mu\mathrm{s}$) & OFDM syms & $3$ & $4$ & $6$ \\
+($58.5\,\mathrm{Mbps}$, $234\,\mathrm{b/sym}$) & Cycle ($\mu\mathrm{s}$) & $193.5$ & $197.5$ & $205.5$ \\
+\texttt{HtMcs0} ($36\,\mu\mathrm{s}, 4.0\,\mu\mathrm{s}$) & OFDM syms & $26$ & $34$ & $51$ \\
+($6.5\,\mathrm{Mbps}$, $26\,\mathrm{b/sym}$) & Data dur.\ ($\mu\mathrm{s}$) & $104.0$ & $136.0$ & $204.0$ \\
+\texttt{HeMcs0} ($40\,\mu\mathrm{s}, 13.6\,\mu\mathrm{s}$) & HE syms & $6$ & $8$ & $12$ \\
+($8.6\,\mathrm{Mbps}$, $117\,\mathrm{b/sym}$) & Data dur.\ ($\mu\mathrm{s}$) & $81.6$ & $108.8$ & $163.2$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ============================================================================
+\section{Proposition~14: Non-Stationary 900\,s Process and 12-Architecture Dominance}
+\label{sec:prop14}
+% ============================================================================
+
+To evaluate joint wired-backbone and wireless-spectrum performance over realistic operational timelines rather than stationary snapshots, Version~4 defines a uniform $T_{\mathrm{sim}} = 900.0\,\mathrm{s}$ ($15.0\,\mathrm{min}$) continuous-time process (preceded by stabilisation warmup $[-\tau_{\mathrm{warm}}, 0)$, $\tau_{\mathrm{warm}}=15.0\,\mathrm{s}$) partitioned into six $150\,\mathrm{s}$ chapters across discrete control epochs $t_m = m\Delta t$ ($m=1,\dots,M_{\mathrm{ep}}$, $M_{\mathrm{ep}} = T_{\mathrm{sim}}/\Delta t$).
+
+\subsection{Two-Timescale Doubly-Stochastic Process and Zone Decomposition}
+
+At time $t \in [0, T_{\mathrm{sim}}]$, let $\mathcal{A}(t) \subseteq \mathcal{A}_{\mathrm{all}}$ denote the time-varying active AP set (capturing overflow AP power-on and abrupt AP power-off failover), and let $\mathcal{U}_{i,j}(t)$ evolve under 3D kinematic mobility and silent crowd departure. Each AP $j \in \mathcal{A}(t)$ experiences a two-timescale interference process:
+\begin{enumerate}
+    \item \emph{Macro-Timescale Envelope:} Piecewise-smooth parameters $\theta_{\mathrm{int},j}(t) = (d_{\mathrm{int},j}(t), \bar{T}_{\mathrm{on},j}(t), \chi_{\mathrm{CCA},j}(t))$ evolve over $60\text{--}180\,\mathrm{s}$ regimes across $d_{\mathrm{int},j}(t) \in [0, 0.45]$ and $\bar{T}_{\mathrm{on},j}(t) \in [3.008, 15.0]\,\mathrm{ms}$, distinguishing hidden OBSS interferers ($\chi_{\mathrm{CCA},j}(t)=0$, mid-PPDU erasures with $\rho_{\mathrm{int},j}=0$) from exposed co-channel interferers ($\chi_{\mathrm{CCA},j}(t)=1$, CSMA/CA deferral consuming $\rho_{\mathrm{int},j}(t)=d_{\mathrm{int},j}(t)$).
+    \item \emph{Micro-Timescale Non-Homogeneous CTMC:} For $d_{\mathrm{int},j}(t) \in (0,1)$, $\bar{T}_{\mathrm{off},j}(t) = \bar{T}_{\mathrm{on},j}(t)(1-d_{\mathrm{int},j}(t))/d_{\mathrm{int},j}(t)$, $\lambda_{\mathrm{on},j}(t)=1/\bar{T}_{\mathrm{off},j}(t)$, and $\mu_{\mathrm{off},j}(t)=1/\bar{T}_{\mathrm{on},j}(t)$ define generator matrix
+    \begin{equation}
+    \label{eq:q_nonhom}
+    \bm{Q}_j(t) =
+    \begin{bmatrix}
+    -\lambda_{\mathrm{on},j}(t) & \lambda_{\mathrm{on},j}(t) \\
+    \mu_{\mathrm{off},j}(t) & -\mu_{\mathrm{off},j}(t)
+    \end{bmatrix},
+    \end{equation}
+    with instantaneous mixing timescale $\tau_{\mathrm{mix},j}(t) = (\lambda_{\mathrm{on},j}(t)+\mu_{\mathrm{off},j}(t))^{-1} = (1-d_{\mathrm{int},j}(t))\bar{T}_{\mathrm{on},j}(t) < 15.0\,\mathrm{ms}$.
+\end{enumerate}
+
+At any $t \in [0, T_{\mathrm{sim}}]$, partition active APs into the \emph{Impaired Zone} $\mathcal{A}_{\mathrm{imp}}(t) = \{j \in \mathcal{A}(t) : l_{i,j}^*(t) > l_{\mathrm{cln,th}}\}$ ($A_{\mathrm{imp}}(t) = |\mathcal{A}_{\mathrm{imp}}(t)|$) and the \emph{Clean Zone} $\mathcal{A}_{\mathrm{cln}}(t) = \mathcal{A}(t)\setminus\mathcal{A}_{\mathrm{imp}}(t)$ ($A_{\mathrm{cln}}(t) = A(t) - A_{\mathrm{imp}}(t)$), defining spatial heterogeneity $\Delta l_{\mathrm{spatial}}(t) = \max_{j\in\mathcal{A}_{\mathrm{imp}}(t)} l_{i,j}^*(t) - \max_{j\in\mathcal{A}_{\mathrm{cln}}(t)} l_{i,j}^*(t)$ (or $0$ if either set is empty). Aggregate unicast goodput decomposes additively as
+\begin{align}
+\label{eq:zone_decomp}
+BW_{\mathrm{uc}}^{\mathrm{tot}}(t) &= \underbrace{\sum_{j\in\mathcal{A}_{\mathrm{cln}}(t)} \rho_{\mathrm{uc},j}(t) R_{\mathrm{eff},j}^{\mathrm{uc}}(t)}_{BW_{\mathrm{uc}}^{\mathrm{cln}}(t)} \nonumber\\
+&\quad + \underbrace{\sum_{j\in\mathcal{A}_{\mathrm{imp}}(t)} \rho_{\mathrm{uc},j}(t) R_{\mathrm{eff},j}^{\mathrm{uc}}(t)}_{BW_{\mathrm{uc}}^{\mathrm{imp}}(t)}.
+\end{align}
+Over the $900\,\mathrm{s}$ horizon (SI decimal gigabytes, $1\,\mathrm{GB}=8\times 10^9\,\mathrm{b}$), define three cumulative performance integrals for any architecture $\alpha$:
+\begin{align}
+\label{eq:cum_uc}
+\mathcal{G}_{\mathrm{uc}}^{\mathrm{cum}}(\alpha) &= \frac{1}{8\times 10^9}\int_0^{T_{\mathrm{sim}}} BW_{\mathrm{uc}}^{\mathrm{tot},\alpha}(t)\,dt, \\
+\label{eq:cum_wired}
+\Delta\mathcal{G}_{\mathrm{wired}}^{\mathrm{cum}}(\mathrm{ref}) &= \frac{1}{8{\times}10^9}\int_0^{T_{\mathrm{sim}}} \bigl[R_{\mathrm{wired,tot}}^{\mathrm{ref}}(t) \nonumber\\
+&\qquad\qquad - R_{\mathrm{wired,tot}}^{\mathrm{Bx\text{-}SDN}}(t)\bigr]\,dt, \\
+\label{eq:cum_outage}
+\mathcal{O}_{\mathrm{SLA}}^{\mathrm{cum}}(\alpha) &= \int_0^{T_{\mathrm{sim}}} \one\Bigl\{\exists\,(i,j)\in\mathcal{P}_{\mathrm{act}}(t) : \nonumber\\
+&\qquad\qquad \bar{e}_{i,j}^{(\gamma_i),\alpha}(t) > \epsilon_{\mathrm{blk},i}\Bigr\}\,dt.
+\end{align}
+
+\subsection{Complete 12-Architecture Comparison and Regime-of-Dominance}
+
+Table~\ref{tab:twelve_archs} classifies all twelve competing architectures evaluated uniformly across every $900\,\mathrm{s}$ scenario, mapping each baseline to the exact analytical mechanism governing its comparison against Bx-SDN.
+
+\begin{table*}[!t]
+\centering
+\caption{Complete Twelve-Architecture Comparison and Analytical Dominance Conditions Over $T_{\mathrm{sim}} = 900\,\mathrm{s}$}
+\label{tab:twelve_archs}
+\scriptsize
+\setlength{\tabcolsep}{3.2pt}
+\renewcommand{\arraystretch}{1.08}
+\begin{tabular}{@{}c p{0.21\textwidth} p{0.17\textwidth} p{0.16\textwidth} p{0.34\textwidth}@{}}
+\toprule
+\textbf{\#} & \textbf{Architecture} & \textbf{Spatial / Temporal} & \textbf{Wired Core / AP} & \textbf{Analytical Relation vs.\ Bx-SDN} \\
+\midrule
+1 & \textbf{Bx-SDN (VNF)} & Per-AP / CG-QC & $O(1)$ pruned / Unmod. & Reference: unsignalled black-box sources; $<1.5\,\mathrm{ms}$ local reaction decoupled from WAN RTT. \\
+2 & \textbf{Bx-SDN (Cooperative)} & Per-AP / CG-QC & $O(1)$ pruned / Unmod. & Matches (1) locally; adds ingress cap savings when local; remote WAN couples to RTT. \\
+3 & Edge-Only SDN Drop & Per-AP / Uncapped & $O(1)$ unpruned / Unmod. & Dominated in wired load whenever $k_i^{\max}(v)<L_{\max,i}$ and TCP floor under congestion. \\
+4 & Unprotected Multicast & None / None & $O(1)$ IGMP / Unmod. & Violates SLA whenever $l_{\max}>0$ ($\mathcal{P}_{\mathrm{blk}}=1-(1-l)^K\gg\epsilon_{\mathrm{blk}}$). \\
+5 & Oracle Static FEC ($r^\star\%$) & Worst-case / Static & $O(1)$ flood / Unmod. & Wastes $(r^\star - r_{i,j}^{\mathrm{SDN}})$ on clean APs and non-peak epochs; IGMPv3 260\,s overhang. \\
+6 & Airtime-Matched Static ($r_{\mathrm{eq}}\%$) & Fixed / Static & $O(1)$ flood / Unmod. & Breaches peak-loss SLA ($P_{\mathrm{worst}}>\epsilon_{\mathrm{blk}}$) whenever $\Delta l_{\mathrm{spatial}}>0$ or burst surges occur. \\
+7 & Sender-Adaptive FEC & Global $\max_j$ / Adapt. & $O(1)$ IGMP / Unmod. & Poisons all $A-A_{\mathrm{imp}}$ clean APs; remote WAN-RTT deficit; IGMPv3 260\,s overhang. \\
+8 & Receiver-Driven Layered (SAFEC) & Per-AP / IGMPv3 & $O(1)$ pruned / Unmod. & Suffers 260\,s RFC~3376 leave/timeout lag; lacks CG-QC 20\% floor and conformal control. \\
+9 & In-AP M2U (RFC~6085) & Per-STA ARQ & $O(1)$ wired / Mod.\ AP & Beats multicast only for sparse $\bar{u}\le u_{\mathrm{cross}}^{\mathrm{M2U}}$; collapses linearly in $\bar{u}$ above threshold. \\
+10 & Per-Layer / Per-AP 802.1Q VLANs & Per-AP / Adapt. & Exhausts / $\Theta(A)$ blow-up & Per-layer: $S(1{+}L_{\max})$ STP/VID limit + multi-PVID; per-AP: $\Theta(A)$ ingress blow-up + roaming break. \\
+11 & Coded NORM / Hybrid NACK-ARQ & $\max_j$ / Per-UE & $O(1)$ / Unmod. & NORM: GRTT lag + global flood; Hybrid NACK beats multicast only for $\bar{u}\le u_{\mathrm{cross}}^{\mathrm{NACK}}$. \\
+12 & IEEE~802.11aa GCR-UR / GCR-BA & Unsolicited / Polling & $O(1)$ / Mod.\ AP/STA & GCR-UR: $(1{+}N_{\mathrm{UR}})\times$ airtime + burst floor; GCR-BA: $O(\bar{u})$ polling + union retx. \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{proposition}[Non-Stationary 900\,s Process, Zone Decomposition, and 2D Dominance Boundary]
+\label{prop:nonstationary_900s}
+Consider the uniform $T_{\mathrm{sim}}=900.0\,\mathrm{s}$ process~\eqref{eq:q_nonhom}--\eqref{eq:cum_outage} over active APs $\mathcal{A}(t)$, cohorts $\mathcal{U}_{i,j}(t)$, and the twelve architectures of Table~\ref{tab:twelve_archs}:
+\begin{enumerate}
+    \item \emph{(Adiabatic CTMC Relaxation Bound):} Following any piecewise-constant macro-regime step at time $t_s$ to $(d_{\mathrm{int},j}, \bar{T}_{\mathrm{on},j})$ with $\tau_{\mathrm{mix},j} = (1-d_{\mathrm{int},j})\bar{T}_{\mathrm{on},j} < 15.0\,\mathrm{ms}$, the total-variation distance between the true law of $X_j(t)$ and the instantaneous stationary law $\bm{\pi}_j^{\star} = [1-d_{\mathrm{int},j},\, d_{\mathrm{int},j}]$ decays exponentially as
+    \begin{align}
+    \label{eq:tv_adiabatic}
+    \TV\!\bigl(\bm{\pi}_j(t),\, \bm{\pi}_j^\star\bigr) &\le \max(d_{\mathrm{int},j},\, 1{-}d_{\mathrm{int},j}) \nonumber\\
+    &\qquad \times e^{-(t-t_s)/\tau_{\mathrm{mix},j}},
+    \end{align}
+    falling strictly below $10^{-3}$ within $7\tau_{\mathrm{mix},j} < 105\,\mathrm{ms}$ ($\ll 60\text{--}180\,\mathrm{s}$ regime dwells).
+    \item \emph{(Dead-Branch Overhang Integral: 260\,s vs.\ 18\,s):} When all subscribers vacate AP $j$ silently at $t_{\mathrm{vac}}$ without sending an IGMPv3 Leave message, RFC~3376~\cite{ref:rfc3376} group membership retention ($T_{\mathrm{GMI}} = RV\cdot\mathrm{QI}+\mathrm{QRI} = 2\times 125+10 = 260\,\mathrm{s}$) wastes wired integral
+    \begin{equation}
+    \label{eq:igmp_waste}
+    \mathcal{W}_{\mathrm{wired},i,j}^{\mathrm{IGMP}} = \int_{t_{\mathrm{vac}}}^{\min(T_{\mathrm{sim}},\, t_{\mathrm{vac}}+T_{\mathrm{GMI}})} R_{\mathrm{branch},i,j}(t)\,dt
+    \end{equation}
+    (and analogous wireless airtime), whereas Bx-SDN soft-state lease expiry ($T_{\mathrm{stale}} = 18\,\mathrm{s}$, pruned by $t_{\mathrm{vac}} + T_{\mathrm{stale}} + \Delta t$) limits waste to at most $(T_{\mathrm{stale}}+\Delta t)\bar{R}_{\mathrm{branch},i,j}$. Over a full $260\,\mathrm{s}$ window inside $T_{\mathrm{sim}}$, Bx-SDN cuts dead-branch traffic by $14.44\times$ ($93.08\%$, worst-case $T_{\mathrm{stale}}=18\,\mathrm{s}$), $13.68\times$ ($92.69\%$, including $\Delta t=1\,\mathrm{s}$ epoch alignment), and $18.81\times$ in uniform-phase expectation ($197.5\,\mathrm{s}$ vs.\ $10.5\,\mathrm{s}$).
+    \item \emph{(Clean-Zone Poisoning Scaling Across $A$ APs):} Under any spatially uniform SLA-compliant baseline ($\mathrm{Sender\text{-}Adaptive}$ or $\mathrm{Oracle\ Static}$) broadcasting $r_{\mathrm{imp}}(t) = \max_{j\in\mathcal{A}_i(t)} r_{i,j}^{\mathrm{req}}(t)$ whenever $A_{\mathrm{imp}}(t)\ge 1$ and $\Delta l_{\mathrm{spatial}}(t) > 0$, clean-zone unicast goodput loss relative to Bx-SDN satisfies
+    \begin{align}
+    \label{eq:clean_poison}
+    \Delta BW_{\mathrm{uc}}^{\mathrm{cln}}(t) &= \sum_{j\in\mathcal{A}_{\mathrm{cln}}(t)}\Bigl[\tfrac{r_{\mathrm{imp}}(t){-}r_{i,j}^{\mathrm{SDN}}(t)}{T_{w,i}} \nonumber\\
+    &\;\times \tilde{\tau}_j(\tau_{\mathrm{fec},i,j}{+}\tau_{\mathrm{mac},j}) - \rho_{\mathrm{fb},j}^{\mathrm{ET}}(t)\Bigr]R_{\mathrm{eff},j}^{\mathrm{uc}}(t),
+    \end{align}
+    scaling strictly as $\Theta(A(t) - A_{\mathrm{imp}}(t))$. For a single impaired room ($A_{\mathrm{imp}}=1$) across $A \in [4, 64]$ leaf--spine APs, the poisoned AP fraction is $(A-1)/A \in [75.0\%, 98.4\%]$, accompanied by $\Theta(A-1)$ leaf-trunk wired savings under Bx-SDN.
+    \item \emph{(80\,ms Remote WAN-RTT Outage Deficit):} When a broadcaster resides behind a metro WAN of round-trip delay $\mathrm{RTT}_{\mathrm{WAN}} = 2\tau_{\mathrm{WAN}} = 80\,\mathrm{ms}$, each sudden burst surge exceeding $k_{\mathrm{head},i}$ forces sender-coupled architectures to suffer at least $N_{\mathrm{def}}^{\mathrm{WAN}} \ge \lceil \mathrm{RTT}_{\mathrm{WAN}}/T_{w,i} \rceil$ under-protected blocks, accumulating $\mathcal{O}_{\mathrm{SLA}}^{\mathrm{cum}} \ge N_{\mathrm{surge}}\,\mathrm{RTT}_{\mathrm{WAN}}$ outage-seconds across $N_{\mathrm{surge}}$ surges where $\bar{e}_{\mathrm{def}} > \epsilon_{\mathrm{blk},i}$, whereas edge-deployed Bx-SDN (VNF) adapts locally in $\tau_{\mathrm{ctrl,loc}}+\tau_{\mathrm{TCAM}} \le 1.5\,\mathrm{ms}$ with zero WAN-induced deficits.
+    \item \emph{(2D Regime-of-Dominance Phase Partition):} Writing mean subscriber density $\bar{u} = U/A$, define sparse-cell crossovers $u_{\mathrm{cross}}^{\mathrm{NACK}}(l,\psi) = \lfloor[(\rho_{\mathrm{mc},j}^{\mathrm{SDN}}-\rho_{\mathrm{src},j}^{\mathrm{mc}})+\rho_{\mathrm{fb},j}^{\mathrm{ET}}]/\rho_{\mathrm{rep},1}(l,\psi)\rfloor$ and $u_{\mathrm{cross}}^{\mathrm{M2U}}(l,\psi) = \lfloor(\rho_{\mathrm{mc},j}^{\mathrm{SDN}}+\rho_{\mathrm{fb},j}^{\mathrm{ET}})/\rho_{\mathrm{uc},1}(\psi)\rfloor$, $u_{\mathrm{cross}} = \max(u_{\mathrm{cross}}^{\mathrm{NACK}}, u_{\mathrm{cross}}^{\mathrm{M2U}})$, and spatial break-even spread $\Delta l_{\mathrm{cross}}(\rho_{\mathrm{fb}}, A, A_{\mathrm{imp}})$ as the infimum $\Delta l_{\mathrm{spatial}}$ satisfying $\Delta BW_{\mathrm{uc}}^{\mathrm{cln}} > 0$ (accounting for $\rho_{\mathrm{fb}}^{\mathrm{ET}}$). Across the open phase region
+    \begin{align}
+    \label{eq:omega_bxsdn}
+    \Omega_{\mathrm{Bx\text{-}SDN}} &= \bigl\{(\bar{u}, \Delta l_{\mathrm{spatial}}) \in \mathbb{R}_{>0}{\times}[0,1) : \nonumber\\
+    &\qquad \bar{u} > u_{\mathrm{cross}} \;\land\; \Delta l_{\mathrm{spatial}} > \Delta l_{\mathrm{cross}}\bigr\},
+    \end{align}
+    Bx-SDN strictly Pareto-dominates the ten non-Bx-SDN architectural families in Table~\ref{tab:twelve_archs} (while honestly deferring to unicast/M2U/hybrid-NACK in the sparse region $\bar{u} \le u_{\mathrm{cross}}$ and tying stationary homogeneous baselines when $\Delta l_{\mathrm{spatial}} \le \Delta l_{\mathrm{cross}}$).
+    \item \emph{(900\,s Cumulative Integral Bounds and Quadrature):} Over $T_{\mathrm{sim}} = 900.0\,\mathrm{s}$ with piecewise-constant $1\,\mathrm{s}$ epochs ($\Delta t = 1\,\mathrm{s}$, $M_{\mathrm{ep}}=900$), left-endpoint Riemann sums evaluate~\eqref{eq:cum_uc}--\eqref{eq:cum_outage} identically (zero quadrature error; $O(\Delta t)$ for Lipschitz-continuous variations), with $\mathcal{G}_{\mathrm{uc}}^{\mathrm{cum}}(\mathrm{Bx\text{-}SDN}) = \mathcal{G}_{\mathrm{uc}}^{\mathrm{cln}} + \mathcal{G}_{\mathrm{uc}}^{\mathrm{imp}} > \mathcal{G}_{\mathrm{uc}}^{\mathrm{cum}}(\mathrm{Sender\text{-}Adapt}) > \mathcal{G}_{\mathrm{uc}}^{\mathrm{cum}}(\mathrm{Oracle\ Static})$ inside $\Omega_{\mathrm{Bx\text{-}SDN}}$ and $\Delta\mathcal{G}_{\mathrm{wired}}^{\mathrm{cum}}(\mathrm{ref}) \ge 0$ unconditionally against Edge-Only SDN Drop, Oracle Static flooding, and Per-AP 802.1Q VLANs ($A\ge 2$).
+\end{enumerate}
+\end{proposition}
+\begin{IEEEproof}
+See Appendix~\ref{app:proof_prop14}.
+\end{IEEEproof}
+
+Table~\ref{tab:v4_scenarios} maps five standardised $900\,\mathrm{s}$ six-chapter dynamic evaluation scenarios exercising every regime of Proposition~\ref{prop:nonstationary_900s} identically across analytical and full-stack packet simulations.
+
+\begin{table*}[!t]
+\centering
+\caption{Five Standardised 900\,s (15\,min) Six-Chapter Joint Wired--Wireless Scenarios Exercising Propositions~12--14}
+\label{tab:v4_scenarios}
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\renewcommand{\arraystretch}{1.08}
+\begin{tabular}{@{}c p{0.21\textwidth} p{0.19\textwidth} p{0.25\textwidth} p{0.24\textwidth}@{}}
+\toprule
+\textbf{ID} & \textbf{Scenario Title} & \textbf{Topology / Scale} & \textbf{Dynamic Regime Profile ($t\in[0,900]\,\mathrm{s}$)} & \textbf{Primary Theoretical Target} \\
+\midrule
+S1 & Lecture Changeover \& Vacated-AP Pruning & 2-floor campus, $8\,\mathrm{APs}$, $80\text{--}120\,\mathrm{UEs}$ & Hidden OBSS on lab AP ($t{=}90\text{--}540\,\mathrm{s}$); auditorium vacated ($t{=}300\text{--}360\,\mathrm{s}$); second burst ($t{=}600\text{--}780\,\mathrm{s}$). & IGMPv3 260\,s vs.\ 18\,s dead-branch overhang integral (Prop.~14.2). \\
+S2 & Single-Impaired-Room Campus Scaling & Clos leaf--spine, $8\text{--}16\,\mathrm{APs}$, $S{=}4$ & $1\text{--}2$ rotating hidden/exposed OBSS APs shifting every $150\,\mathrm{s}$; remaining cells $d_{\mathrm{int}}\le 0.02$. & $\Theta(A{-}A_{\mathrm{imp}})$ clean-zone poisoning \& leaf pruning (Prop.~14.3). \\
+S3 & Remote 80\,ms Metro WAN Broadcaster & Campus + G.652.D 80\,ms WAN RTT & Dynamic VBR ($3.5{\leftrightarrow}13.5\,\mathrm{Mbps}$, crossing $K{+}R{=}255$); $30\text{--}45\,\mathrm{s}$ hidden surges ($d_{\mathrm{int}}{:}0.02{\to}0.40$). & WAN outage deficit $\ge\lceil\mathrm{RTT}/T_w\rceil$ vs.\ VNF + zero-TCAM switch (Props.~7, 14.4). \\
+S4 & Multi-Service Overload \& Unicast Floor & Mixed archetypes, $S{=}2{\to}8{\to}3$ & Exposed ($d_{\mathrm{int}}{=}0.28, \chi_{\mathrm{CCA}}{=}1$) + hidden bursts; 4 AI carousels ($t{=}225\text{--}600\,\mathrm{s}$). & Coalescing + Policy~CG-QC $20\%$ unicast floor survival (Props.~3, 8, 13). \\
+S5 & Flash-Crowd, AP Failover \& Outliers & Auditorium, $U{=}4{\to}160{\to}8$ & Overflow AP on ($240\,\mathrm{s}$); 3 faulty $100\%$-loss nodes ($450\,\mathrm{s}$); AP power-off failover ($600\,\mathrm{s}$). & Sparse crossover, Wilks outlier rejection, $O(1)$ $K_{\mathrm{target}}{=}30$ cap (Props.~13.3, 14.5). \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+% ============================================================================
+\section{Independent Computational Verification Summary}
+\label{sec:verification}
+% ============================================================================
+
+The standalone script \texttt{verify\_model\_v4.py} executes four independent algebraic and Monte Carlo verification suites (completing in $2.71\,\mathrm{s}$, exit code~$0$, requiring only standard Python and NumPy) with zero external FEC library dependencies. Table~\ref{tab:verification} summarises the exact verified outcomes.
+
+\begin{table*}[!b]
+\centering
+\caption{Quantitative Outcomes of Standalone Verification Suite (\texttt{verify\_model\_v4.py}, Runtime $2.71\,\mathrm{s}$, Exit Code~$0$)}
+\label{tab:verification}
+\scriptsize
+\setlength{\tabcolsep}{3.2pt}
+\renewcommand{\arraystretch}{1.02}
+\begin{tabular}{@{}c p{0.26\textwidth} p{0.62\textwidth}@{}}
+\toprule
+\textbf{Suite} & \textbf{Verified Propositions / Targets} & \textbf{Exact Quantitative Result} \\
+\midrule
+1 & Prop.~12: RFC~6330 $\mathrm{GF}(2^8)$ RREF Oracle, MDS \& $\mathrm{RS}_{256}$ Salvage, FramePDR & $650$ rank-deficient trials ($K\in\{10,20,35\}\times 200$ + $K{=}7\times 50$ pad, $T{=}64\,\mathrm{B}$): $0/9$ false positives ($100.0\%$ bit-exact), $0/650$ $T{=}0$ vs.\ $T{=}64$ mask mismatches, $4{,}692$ exact kernel witnesses verified, $\bm{G}_{\mathrm{pad}}$ necessity confirmed ($K{=}7,35$). Overall mean PktRec $61.86\%$ vs.\ $61.79\%$ ($+0.07$\,pp), FramePDR $36.34\%$ vs.\ $36.26\%$ ($+0.07$\,pp), KFPDR $11.54\%$ vs.\ $11.54\%$ ($9/4{,}701$ sparse erased symbols salvaged; $1.4\%$ of blocks). Single-block MDS ($K{=}12,R{=}6$): $0$ salvage in $100/100$ trials ($M{<}K$). $\mathrm{RS}_{256}$ ($N{=}300, B_{\mathrm{sub}}{=}2, l{=}0.28$): PktRec $81.71\%$ (MC $81.85\%$) vs.\ AoN $75.86\%$ (MC $75.99\%$); FramePDR($M{=}4$) $47.51\%$ (MC $47.83\%$) vs.\ AoN $37.84\%$. \\
+2 & Prop.~13: FECFRAME, 96\,B RTCP-XR vs.\ 14/40\,B ET-UDP, $K_{\mathrm{target}}{=}30$ & Exact header/FSSI/MTU checks and OFDM alignments (Table~\ref{tab:ofdm_fb}). At $U{=}25, p_{\mathrm{trig}}{=}0.05$: ET-UDP $0.0553\%$ airtime vs.\ RTCP-XR(1\,s) $0.5138\%$ ($-89.2\%$ airtime, $-97.0\%$ payload) and RTCP-XR(5\,s) $0.1027\%$ ($-46.2\%$ airtime, $-85.0\%$ payload; quiet $p{=}0$: $-68.6\%$ airtime). Thresholds $p_{\mathrm{crit}}(1\,\mathrm{s}){=}0.375$, $p_{\mathrm{crit}}(5\,\mathrm{s}){=}0.0192$. $F{=}4$ diag: $112\,\mathrm{B}$ vs.\ $276/384\,\mathrm{B}$. Exact $O(1)$ saturation across $U\in[30,200]$ ($0.0664\%$, $0.69\,\mathrm{kbps}$). \\
+3 & Prop.~14: $900\,\mathrm{s}$ Process, IGMP, Zones, WAN, 12-Arch Boundary & CTMC $7\tau_{\mathrm{mix}}$ TV $<10^{-3}$; IGMPv3 260\,s vs.\ 18\,s: $14.44\times$ worst-case ($13.68\times$ w/ 1\,s epoch, $18.81\times$ mean). 80\,ms WAN deficits: $4/2/2/1/1$ blocks for $T_w{=}20/40/50/100/200\,\mathrm{ms}$ ($\mathcal{O}_{\mathrm{SLA}}\ge 0.32\,\mathrm{s}$ over 4 surges vs.\ $0.00\,\mathrm{s}$ VNF). One Bad Room ($A{=}4..64$): poisoned $75.0\%..98.4\%$, clean loss $37.2..782.0\,\mathrm{Mbps}$ ($4.19..87.97\,\mathrm{GB}/900\,\mathrm{s}$), wired save $0.36..7.54\,\mathrm{GB}/900\,\mathrm{s}$. 8-AP 900\,s: $\mathcal{G}_{\mathrm{uc}}^{\mathrm{cum}}$ Bx-SDN $125.64\,\mathrm{GB}$ (clean $120.29$) $>$ Sender-Adapt $117.40\,\mathrm{GB}$ $>$ Oracle Static $114.50\,\mathrm{GB}$; $\Delta\mathcal{G}_{\mathrm{wired}}^{\mathrm{cum}}$ $1.27\,\mathrm{GB}$ vs.\ Edge-Only, $0.70\,\mathrm{GB}$ vs.\ Sender-Adapt; $\mathcal{O}_{\mathrm{SLA}}^{\mathrm{cum}}$ $0.0\,\mathrm{s}$ vs.\ $630.0\,\mathrm{s}$ Airtime-Matched. Phase boundary ($l{=}0.08$): $u_{\mathrm{cross}}^{\mathrm{NACK}}{=}8, u_{\mathrm{cross}}^{\mathrm{M2U}}{=}5 \Rightarrow U/A{>}8$. \\
+4 & Core Regressions (Props.~1, 2, 3, 4) & Dyadic CIDR ($W\in\{32,128\}$): $618/618$ exact $\popcount$ match; KL/Chernoff: $240/240$ ordered ($r^*\le r^{\mathrm{KL}}\le r^{\mathrm{Ch}}$, $0$ SLA violations); Policy~CG-QC: $k_{\mathrm{CG}}{=}[7,6,6,5]$, $\rho_{\mathrm{uc}}{=}24.30\%>20.00\%$ floor, Bellman DP exact vs.\ $8{,}100$-state brute force ($|\text{err}|{<}10^{-12}$); settling $7\le 10$ epochs. \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{table*}[!t]
+\centering
+\caption{Detailed Verification Breakdowns From \texttt{verify\_model\_v4.py}: (a)~Per-$K$ RFC~6330 RREF Salvage, (b)~Single-Impaired-Room Scaling ($A{=}4..64$, $900\,\mathrm{s}$), and (c)~Dual Feedback Sweep ($U{=}5..200$, \texttt{HtMcs6}, $p_{\mathrm{trig}}{=}0.05$, $K_{\mathrm{target}}{=}30$)}
+\label{tab:detailed_checks}
+\scriptsize
+\setlength{\tabcolsep}{3.2pt}
+\renewcommand{\arraystretch}{0.99}
+\begin{tabular}{@{}c c c c c c@{}}
+\toprule
+\multicolumn{6}{c}{\textbf{(a) Per-$K$ RFC~6330 $\mathrm{GF}(2^8)$ RREF Subspace-Projection Trials ($T{=}64\,\mathrm{B}$, $0$ False Positives, $0$ $T{=}0$ Mismatches)}} \\
+\midrule
+$K$ ($K_{\mathrm{pad}}$) & Trials & Trials w/ Salvage & Salvaged / Erased Syms & FramePDR Gain & KFPDR Gain \\
+$7$ ($3$) & $50$ & $0/50$ & $0/153$ ($0.00\%$) & $+0.00$\,pp & $+0.00$\,pp \\
+$10$ ($0$) & $200$ & $2/200$ & $2/904$ ($0.22\%$) & $+0.00$\,pp & $+0.00$\,pp \\
+$20$ ($0$) & $200$ & $2/200$ & $2/1{,}492$ ($0.13\%$) & $+0.05$\,pp & $+0.00$\,pp \\
+$35$ ($1$) & $200$ & $5/200$ & $5/2{,}152$ ($0.23\%$) & $+0.14$\,pp & $+0.00$\,pp \\
+\midrule
+\multicolumn{6}{c}{\textbf{(b) Single-Impaired-Room ($A_{\mathrm{imp}}{=}1$) Clean-Zone Poisoning Scaling Over $T_{\mathrm{sim}}{=}900\,\mathrm{s}$ (Wi-Fi~6 Clean $R_{\mathrm{eff}}{=}180\,\mathrm{Mbps}$)}} \\
+\midrule
+APs $A$ & Clean $A{-}1$ & Poisoned Frac. & Clean Loss $\Delta BW_{\mathrm{uc}}^{\mathrm{cln}}$ & 900\,s $\Delta\mathcal{G}_{\mathrm{uc}}^{\mathrm{cln}}$ [GB] & 900\,s Wired Save [GB] \\
+$4$ & $3$ & $75.0\%$ & $37.2\,\mathrm{Mbps}$ & $4.19$ & $0.36$ \\
+$8$ & $7$ & $87.5\%$ & $86.9\,\mathrm{Mbps}$ & $9.77$ & $0.84$ \\
+$16$ & $15$ & $93.8\%$ & $186.2\,\mathrm{Mbps}$ & $20.95$ & $1.79$ \\
+$32$ & $31$ & $96.9\%$ & $384.8\,\mathrm{Mbps}$ & $43.29$ & $3.71$ \\
+$64$ & $63$ & $98.4\%$ & $782.0\,\mathrm{Mbps}$ & $87.97$ & $7.54$ \\
+\midrule
+\multicolumn{6}{c}{\textbf{(c) Dual Feedback Airtime \& Bitrate Saturation Under $K_{\mathrm{target}}{=}30$ (\texttt{HtMcs6}, $F{=}1$, $p_{\mathrm{trig}}{=}0.05$)}} \\
+\midrule
+UEs $U_j$ & Active $\min(U_j,30)$ & ET-UDP Airtime $\rho_{\mathrm{fb}}^{\mathrm{ET}}$ & RTCP-XR(5\,s) $\rho_{\mathrm{fb}}$ & RTCP-XR(1\,s) $\rho_{\mathrm{fb}}$ & ET / XR(5\,s) [kbps] \\
+$5$ & $5$ & $0.0111\%$ & $0.0206\%$ & $0.1028\%$ & $0.115$ / $0.768$ \\
+$10$ & $10$ & $0.0221\%$ & $0.0411\%$ & $0.2055\%$ & $0.231$ / $1.536$ \\
+$20$ & $20$ & $0.0443\%$ & $0.0822\%$ & $0.4110\%$ & $0.462$ / $3.072$ \\
+$25$ & $25$ & $0.0553\%$ & $0.1028\%$ & $0.5138\%$ & $0.577$ / $3.840$ \\
+$30$ & $30$ & $0.0664\%$ & $0.1233\%$ & $0.6165\%$ & $0.693$ / $4.608$ \\
+$60$--$200$ & $30$ & $0.0664\%$ & $0.1233\%$ & $0.6165\%$ & $0.693$ / $4.608$ \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+% ============================================================================
+\appendices
+% ============================================================================
+
+\section{Proof of Proposition~\ref{prop:rref_partial}}
+\label{app:proof_prop12}
+
+\emph{Part~1 (Necessity, Sufficiency, and Zero False Positives):} Because the channel introduces erasures without undetected payload corruption, the true encoder intermediate-symbol matrix $\bm{C}^{\star} \in \mathbb{F}^{L\times T}$ satisfies $\bm{A}_{\mathrm{rx}}\bm{C}^{\star} = \bm{D}_{\mathrm{rx}}$, so the affine solution set is $\mathcal{S}(\mathcal{I}_{\mathrm{rx}}) = \{\bm{C}^{\star} + \bm{Z} : \bm{Z}\in\mathbb{F}^{L\times T},\; \bm{A}_{\mathrm{rx}}\bm{Z} = \zero\}$. Gauss--Jordan elimination multiplies $[\bm{A}_{\mathrm{rx}}\mid\bm{D}_{\mathrm{rx}}]$ on the left by an invertible matrix $\bm{E} \in \mathrm{GL}_M(\mathbb{F})$, preserving $\rowspan_{\mathbb{F}}(\tilde{\bm{A}}) = \rowspan_{\mathbb{F}}(\bm{A}_{\mathrm{rx}})$, $\ker_{\mathbb{F}}(\tilde{\bm{A}}) = \ker_{\mathbb{F}}(\bm{A}_{\mathrm{rx}})$, and the exact consistency identity $\tilde{\bm{A}}\bm{C}^{\star} = \tilde{\bm{D}}$ (whose bottom $M-\rho$ rows vanish identically). In RREF, $\tilde{A}_{\pi(c_1), c_2} = \delta_{c_1, c_2}$ for all $c_1, c_2 \in \mathcal{P}$, so the inner loop of Algorithm~\ref{alg:rref_partial} eliminates every pivot-column coordinate of $\bm{w}$ without mutating any other pivot-column coordinate, yielding $\bm{w}_{\mathrm{res}}(h)_c = 0$ for all $c \in \mathcal{P}$ and $\bm{w}_{\mathrm{res}}(h)_f = g_{\mathrm{enc}}(h)_f - \sum_{c\in\mathcal{P}} g_{\mathrm{enc}}(h)_c \tilde{A}_{\pi(c),f}$ for all $f \in \mathcal{F}$.
+
+\emph{Sufficiency ($\Leftarrow$):} If $\bm{w}_{\mathrm{res}}(h) = \zero$, then $\bm{g}_{\mathrm{enc}}(h)^{\top} = \sum_{c\in\mathcal{P}} g_{\mathrm{enc}}(h)_c \tilde{\bm{a}}_{\pi(c)}^{\top} \in \rowspan_{\mathbb{F}}(\tilde{\bm{A}}) = \rowspan_{\mathbb{F}}(\bm{A}_{\mathrm{rx}})$. Writing $\bm{g}_{\mathrm{enc}}(h)^{\top} = \bm{u}^{\top}\bm{A}_{\mathrm{rx}}$, every $\bm{C} = \bm{C}^{\star} + \bm{Z} \in \mathcal{S}(\mathcal{I}_{\mathrm{rx}})$ satisfies $\bm{g}_{\mathrm{enc}}(h)^{\top}\bm{C} = \bm{g}_{\mathrm{enc}}(h)^{\top}\bm{C}^{\star} + \bm{u}^{\top}(\bm{A}_{\mathrm{rx}}\bm{Z}) = \bm{s}_h^{\star\top}$ (invariance across the entire affine space). Moreover, Algorithm~\ref{alg:rref_partial} outputs $\hat{\bm{s}}_h^{\top} = \sum_{c\in\mathcal{P}} g_{\mathrm{enc}}(h)_c \tilde{\bm{d}}_{\pi(c)}^{\top} = \sum_{c\in\mathcal{P}} g_{\mathrm{enc}}(h)_c \tilde{\bm{a}}_{\pi(c)}^{\top}\bm{C}^{\star} = \bm{g}_{\mathrm{enc}}(h)^{\top}\bm{C}^{\star} = \bm{s}_h^{\star\top}$, proving exact byte-for-byte recovery with zero false positives.
+
+\emph{Necessity ($\Rightarrow$):} Conversely, suppose $\bm{w}_{\mathrm{res}}(h) \neq \zero$. Since $\bm{w}_{\mathrm{res}}(h)_{\mathcal{P}} = \zero$, there exists $f^{\star} \in \mathcal{F}$ with $\omega = w_{\mathrm{res}}(h)_{f^\star} \neq 0$. Construct $\bm{z}^{(f^\star)} \in \mathbb{F}^L$ by setting $z^{(f^\star)}_{f^\star} = 1$, $z^{(f^\star)}_f = 0$ for all $f \in \mathcal{F}\setminus\{f^\star\}$, and $z^{(f^\star)}_c = \tilde{A}_{\pi(c), f^\star}$ for all $c \in \mathcal{P}$. In characteristic~$2$, for every pivot row $r = \pi(c_r)$, $(\tilde{\bm{A}}\bm{z}^{(f^\star)})_r = \tilde{A}_{r,c_r} z^{(f^\star)}_{c_r} \oplus \tilde{A}_{r,f^\star} z^{(f^\star)}_{f^\star} = \tilde{A}_{r,f^\star} \oplus \tilde{A}_{r,f^\star} = 0$ (and zero rows yield $0$), so $\bm{z}^{(f^\star)} \in \ker_{\mathbb{F}}(\tilde{\bm{A}}) = \ker_{\mathbb{F}}(\bm{A}_{\mathrm{rx}})$. Evaluating the projection gives $\bm{g}_{\mathrm{enc}}(h)^{\top}\bm{z}^{(f^\star)} = \bm{w}_{\mathrm{res}}(h)^{\top}\bm{z}^{(f^\star)} + \sum_{c\in\mathcal{P}} g_{\mathrm{enc}}(h)_c (\tilde{\bm{a}}_{\pi(c)}^{\top}\bm{z}^{(f^\star)}) = \omega \cdot 1 + 0 = \omega \neq 0$. Because $\omega$ is invertible in the field $\mathbb{F}$, as $\bm{v}$ ranges over $\mathbb{F}^{1\times T}$, $\bm{C}' = \bm{C}^{\star} + \bm{z}^{(f^\star)}\bm{v} \in \mathcal{S}(\mathcal{I}_{\mathrm{rx}})$ satisfies all equations while $\bm{g}_{\mathrm{enc}}(h)^{\top}\bm{C}' = \bm{s}_h^{\star\top} + \omega\bm{v}$ ranges bijectively over all $256^T$ values, proving non-uniqueness and establishing~\eqref{eq:rref_iff}.
+
+\emph{Part~2 (Strict Dominance Over AoN):} Whenever Stage~1 inactivation succeeds, $\rank_{\mathbb{F}}(\bm{A}_{\mathrm{rx}}) = L$, so $\mathcal{F} = \emptyset$, $\rowspan_{\mathbb{F}}(\bm{A}_{\mathrm{rx}}) = \mathbb{F}^{1\times L}$, and $\mathcal{R}^{\mathrm{RREF}} = \mathcal{R}^{\mathrm{AoN}} = \{0,\dots,K-1\}$. Whenever Stage~1 is bypassed ($|\mathcal{I}_{\mathrm{rx}}|<K$) or fails ($\rank_{\mathbb{F}}(\bm{A}_{\mathrm{rx}})<L$), $\mathcal{R}^{\mathrm{AoN}} = \mathcal{I}_{\mathrm{sys}} \subseteq \mathcal{R}^{\mathrm{RREF}}$ by construction, establishing~\eqref{eq:rref_dom}. Strict inequality follows whenever $\exists\, h \in \mathcal{H}$ with $\bm{g}_{\mathrm{enc}}(h)^{\top} \in \rowspan_{\mathbb{F}}(\bm{A}_{\mathrm{rx}})$ (e.g., a sparse repair/LDPC row cancelling down to $\bm{g}_{\mathrm{enc}}(h)^{\top}$ modulo $\bm{G}_{\mathrm{sys}}$ and $\bm{G}_{\mathrm{pad}}$), giving strict expected gain under any distribution with positive probability on that event.
+
+\emph{Part~3 (Payload-Width Invariance):} Every branching condition, pivot selection, scaling factor $A_{\rho,c}^{-1}$, elimination multiplier $A_{r,c}$, and termination check $\bm{w}=\zero$ in Algorithm~\ref{alg:rref_partial} depends solely on $\bm{A}_{\mathrm{rx}}$ and $\bm{g}_{\mathrm{enc}}(h)$, never on $\bm{D}_{\mathrm{rx}}$. Hence $\rho, \mathcal{P}, \mathcal{F}, \bm{w}_{\mathrm{res}}(h)$, and $m_h^{\mathrm{RREF}}$ are invariant for all $T \ge 1$ and identical to $T=0$. Counting row updates yields at most $\rho$ pivot columns eliminating $\le M-1$ rows of width $\le L$ and $|\mathcal{H}|$ projections subtracting $\le \rho$ rows of width $\le L$, giving $O(\rho M L + |\mathcal{H}|\rho L)$ $\mathbb{F}$-operations with zero $T$-dependent cost when $T=0$.
+
+\emph{Part~4 (MDS Non-Salvage vs.\ $\mathrm{RS}_{256}$ Sub-Block Salvage):} Let $\bm{G} = [\bm{I}_K \mid \bm{P}^{\top}]^{\top} \in \mathbb{F}^{(K+R)\times K}$ be the generator of any systematic $(K+R, K)$ MDS code (where every $K\times K$ submatrix is invertible, as holds for systematic Cauchy and RFC~6865 Vandermonde $\bm{P} = \bm{V}_{\mathrm{bot}}\bm{V}_{\mathrm{top}}^{-1}$). Suppose $M_{\mathrm{rx}} < K$ distinct rows of $\bm{G}$ are received and $h \in \mathcal{H}$ is an erased systematic index. The union of the $M_{\mathrm{rx}}$ received rows and the missing unit row $\bm{e}_h^{\top}$ comprises $M_{\mathrm{rx}} + 1 \le K$ distinct rows of $\bm{G}$. Because any $K$ rows of $\bm{G}$ are linearly independent, every subset of $\le K$ rows is linearly independent; hence $\bm{e}_h^{\top}$ never lies in the span of the $M_{\mathrm{rx}}$ received rows, proving zero within-block subspace salvage for single-block MDS.
+
+For $N = K+R > 255$, round-robin assignment sends global index $q \in \{0,\dots,N-1\}$ to sub-block $b = q \bmod B_{\mathrm{sub}}$ ($B_{\mathrm{sub}} = \lceil N/255 \rceil$). Thus $N_b = K_b + R_b \in \{\lfloor N/B_{\mathrm{sub}}\rfloor, \lceil N/B_{\mathrm{sub}}\rceil\}$, ensuring $N_b \le \lceil N/B_{\mathrm{sub}} \rceil \le 255$. By MDS exactness inside each sub-block $b$, all $K_b$ source symbols are recovered iff $M_b \ge K_b$, and strictly zero erased symbols are recovered otherwise (leaving $M_{\mathrm{sys},b}$ intact systematic symbols). Taking expectations and dividing by $K$ yields~\eqref{eq:rs_part_rec}. Under memoryless erasures $l \in (0,1)$ and $B_{\mathrm{sub}}\ge 2$, the event $\{\exists\, b_1, b_2 : M_{b_1}\ge K_{b_1},\; M_{\mathrm{sys},b_1}<K_{b_1},\; M_{b_2}<K_{b_2}\}$ has strictly positive probability; on this event partial salvage recovers $K_{b_1} - M_{\mathrm{sys},b_1} \ge 1$ additional symbols that all-or-nothing discards.
+
+\emph{Part~5 (FramePDR and KFPDR Survival):} Since $m_h^{\mathrm{RREF}}(\mathcal{I}_{\mathrm{rx}}) \ge m_h^{\mathrm{AoN}}(\mathcal{I}_{\mathrm{rx}}) \in \{0,1\}$ pointwise for every $h$, the products over $\mathcal{I}_{\mathrm{fr}}$ and $\mathcal{I}_{\mathrm{KF}}$ preserve monotonicity under expectation. Under symmetric i.i.d.\ erasures of rate $l$ over $N_{\mathrm{tx}}=K+r$ packets, conditioned on total erasure count $E_{\mathrm{tot}}=e$, the erased subset is uniformly distributed over all $\binom{N_{\mathrm{tx}}}{e}$ subsets; hence zero frame packets are erased with exact hypergeometric probability $\binom{N_{\mathrm{tx}}-M_{\mathrm{fr}}}{e}/\binom{N_{\mathrm{tx}}}{e}$. Writing $\mathbb{P}(\text{frame lost}\mid E_{\mathrm{tot}}=e) = p_{\mathrm{fail}}(N_{\mathrm{tx}}-e)\bigl[1 - \binom{N_{\mathrm{tx}}-M_{\mathrm{fr}}}{e}/\binom{N_{\mathrm{tx}}}{e}\bigr]$ and taking expectation against $\binom{N_{\mathrm{tx}}}{e}l^e(1-l)^{N_{\mathrm{tx}}-e}$ cancels $\binom{N_{\mathrm{tx}}}{e}$ and yields~\eqref{eq:framepdr_aon}. For multi-sub-block $\mathrm{RS}_{256}$ partial salvage, distinct sub-blocks suffer independent erasure counts $(e_b)_{b=0}^{B_{\mathrm{sub}}-1}$, and frame $\mathcal{I}_{\mathrm{fr}}$ survives iff every hit sub-block $b \in \mathcal{B}(\mathcal{I}_{\mathrm{fr}})$ either passes ($e_b \le R_b$) or incurs zero erasures among its $m_{\mathrm{fr},b}$ frame packets; multiplying single-sub-block survival probabilities (setting $p_{\mathrm{fail}}(N_b-e_b)=\one\{e_b > R_b\}$ in~\eqref{eq:framepdr_aon}) establishes~\eqref{eq:framepdr_rspart}. The identical derivation holds for $\mathrm{KFPDR}$. \hfill\IEEEQED
+
+\section{Proof of Proposition~\ref{prop:fecframe_feedback}}
+\label{app:proof_prop13}
+
+\emph{Part~1 (Exact Framing and ADUI Recovery):} Appending the $4\,\mathrm{B}$ Format~A trailer $(\mathrm{SBN},\mathrm{ESI})$ to an $L_{\mathrm{adu}}$-byte ADU yields UDP payload $L_{\mathrm{adu}}+4$ bytes (overhead fraction $4/(L_{\mathrm{adu}}+4)$), staying within the standard Ethernet MTU payload limit $1500 - 20 - 8 = 1472\,\mathrm{B}$ whenever $L_{\mathrm{adu}}\le 1468\,\mathrm{B}$. Internal ADUI serialisation prefixes $3\,\mathrm{B}$ $(\mathrm{flow\_id\_lo8}, L_{\mathrm{adu}})$ without transmitting extra bytes on systematic packets; padding to $s_k = \lceil (3+L_k)/T\rceil$ symbols ensures $s_k T \ge 3 + L_k > (s_k-1)T$, uniquely recovering $L_k$ whenever symbols $[\mathrm{ESI}_k, \mathrm{ESI}_k+s_k-1]$ are decoded. Packing $G$ consecutive repair symbols of size $T$ behind the $8\,\mathrm{B}$ header yields UDP payload $8+GT \le 1472\,\mathrm{B}$ and overhead fraction $8/(8+GT)$, which differentiates negatively as $-8T/(8+GT)^2 < 0$ in $G$.
+
+\emph{Part~2 (Payload and Airtime Reduction):} From Table~\ref{tab:wire_formats}, $32+20+44=96\,\mathrm{B}$ compound RTCP-XR versus $14\,\mathrm{B}$ quiet heartbeat ($1-14/96 = 85.417\%$) and $40\,\mathrm{B}$ single-flow diagnostic ($1-40/96 = 58.333\%$). At equal period, $(1-p_{\mathrm{trig}})\cdot 14 + p_{\mathrm{trig}}\cdot 40 < 0.40\times 96 = 38.4 \iff 26 p_{\mathrm{trig}} < 24.4 \iff p_{\mathrm{trig}} < 24.4/26 = 0.93846$. For dual-period on-air airtime~\eqref{eq:rho_fb_xr}--\eqref{eq:rho_fb_et_v4}, cancelling the common positive factor $\min(U_j, K_{\mathrm{target}})\bar{M}_{\mathrm{fb}}$ gives
+\begin{equation*}
+(1-p_{\mathrm{trig}})\frac{\tau_{\mathrm{cyc}}(14)}{T_{\mathrm{fb},\max}} + p_{\mathrm{trig}}\frac{\tau_{\mathrm{cyc}}(40)}{T_{\mathrm{fb},\min}} < 0.40\,\frac{\tau_{\mathrm{cyc}}(96)}{T_{\mathrm{XR}}}.
+\end{equation*}
+Because $T_{\mathrm{fb},\min}\le T_{\mathrm{fb},\max}$ and $\tau_{\mathrm{cyc}}(40)\ge \tau_{\mathrm{cyc}}(14)$ (monotonicity of the ceiling operator in~\eqref{eq:ppdu_gen}), the coefficient $\tau_{\mathrm{cyc}}(40)/T_{\mathrm{fb},\min} - \tau_{\mathrm{cyc}}(14)/T_{\mathrm{fb},\max} > 0$, so rearranging isolates $p_{\mathrm{trig}} < p_{\mathrm{crit}}(T_{\mathrm{XR}})$ in~\eqref{eq:p_crit_60}. Substituting \texttt{HtMcs6} parameters from~\eqref{eq:ppdu_gen} and~\eqref{eq:fb_cyc} ($\tau_{\mathrm{DIFS}}=34\,\mu\mathrm{s}$, $7.5\sigma=67.5\,\mu\mathrm{s}$, $\tau_{\mathrm{pre}}=36\,\mu\mathrm{s}$, $\tau_{\mathrm{SIFS}}=16\,\mu\mathrm{s}$, $\tau_{\mathrm{ACK}}=28\,\mu\mathrm{s}$) yields $\lceil(22+528+112)/234\rceil = 3$, $\lceil(22+528+320)/234\rceil = 4$, and $\lceil(22+528+768)/234\rceil = 6$ OFDM symbols ($193.5, 197.5, 205.5\,\mu\mathrm{s}$ cycles), producing $p_{\mathrm{crit}}(1\,\mathrm{s}) = 0.375$ and $p_{\mathrm{crit}}(5\,\mathrm{s}) = 0.0192$. For $F \ge 1$ flows, $16 + 24F < 96 + 60(F-1) = 36 + 60F$ holds for all $F \ge 1$ since $36F > -20$, and $16+24F < 96F$ holds for all $F \ge 1$.
+
+\emph{Part~3 ($O(1)$ Saturation):} Directly from~\eqref{eq:pi_fb_cap}, $\sum_{u\in\mathcal{U}_j}\pi_{\mathrm{fb},j} = U_j\min(1, K_{\mathrm{target}}/U_j) = \min(U_j, K_{\mathrm{target}}) \equiv K_{\mathrm{target}} = 30$ for every $U_j \ge 30$, rendering~\eqref{eq:rho_fb_xr} and~\eqref{eq:rho_fb_et_v4} strictly constant in $U_j$. \hfill\IEEEQED
+
+\section{Proof of Proposition~\ref{prop:nonstationary_900s}}
+\label{app:proof_prop14}
+
+\emph{Part~1 (Adiabatic CTMC Relaxation):} On any constant-parameter segment $[t_s, t_s+T_{\mathrm{reg}})$ with generator $\bm{Q}_j$ from~\eqref{eq:q_nonhom}, the Kolmogorov forward equation $\dot{\bm{\pi}}_j(t) = \bm{\pi}_j(t)\bm{Q}_j$ has unique stationary distribution $\bm{\pi}_j^{\star} = [1-d_{\mathrm{int},j},\, d_{\mathrm{int},j}]$ and non-zero eigenvalue $-\nu_j = -(\lambda_{\mathrm{on},j}+\mu_{\mathrm{off},j}) = -1/\tau_{\mathrm{mix},j}$. Expanding $\bm{\pi}_j(t) = \bm{\pi}_j(t_s)e^{\bm{Q}_j(t-t_s)}$ gives $\pi_{j,0}(t) - \pi_{j,0}^{\star} = (\pi_{j,0}(t_s) - (1-d_{\mathrm{int},j}))e^{-(t-t_s)/\tau_{\mathrm{mix},j}}$ (and opposite sign on state~$1$). Because $\TV(\bm{\pi}_j,\bm{\pi}_j^\star) = |\pi_{j,0}-\pi_{j,0}^\star|$ for two-state laws and $|\pi_{j,0}(t_s)-(1-d_{\mathrm{int},j})|\le \max(d_{\mathrm{int},j}, 1-d_{\mathrm{int},j})$ for all $\pi_{j,0}(t_s)\in[0,1]$, \eqref{eq:tv_adiabatic} follows immediately. Since $\max(d,1-d)\le 1$ and $e^{-7} = 9.12\times 10^{-4} < 10^{-3}$, relaxation completes within $7\tau_{\mathrm{mix},j} = 7(1-d_{\mathrm{int},j})\bar{T}_{\mathrm{on},j} < 105\,\mathrm{ms}$.
+
+\emph{Part~2 (Dead-Branch Overhang Integral):} Under silent departure at $t_{\mathrm{vac}}$, an RFC~3376 IGMPv3 querier forwards until expiry of the Group Membership Interval $T_{\mathrm{GMI}} = RV\cdot\mathrm{QI} + \mathrm{QRI} = 2\cdot 125 + 10 = 260\,\mathrm{s}$ (truncated at $T_{\mathrm{sim}}$), integrating $R_{\mathrm{branch},i,j}(t)$ over $[t_{\mathrm{vac}}, \min(T_{\mathrm{sim}}, t_{\mathrm{vac}}+T_{\mathrm{GMI}})]$. By Proposition~6, Bx-SDN retains the last silent host at most $T_{\mathrm{stale}} = 18\,\mathrm{s}$ (and executes port pruning on the next epoch boundary, $\le T_{\mathrm{stale}}+\Delta t = 19\,\mathrm{s}$ for $\Delta t=1\,\mathrm{s}$). Dividing constant-rate integrals over a full $260\,\mathrm{s}$ window gives $260/18 = 14.44\times$ ($1-18/260 = 93.08\%$) and $260/19 = 13.68\times$ ($92.69\%$). Under uniform random arrival phase inside the last $\mathrm{QI}=125\,\mathrm{s}$ query cycle (respectively $T_{\mathrm{fb},\max}=15\,\mathrm{s}$ heartbeat cycle), expected remaining overhang equals $(260 - 62.5) = 197.5\,\mathrm{s}$ versus $(18 - 7.5) = 10.5\,\mathrm{s}$, yielding ratio $197.5/10.5 = 18.81\times$.
+
+\emph{Part~3 (Clean-Zone Poisoning):} Whenever $\mathcal{A}_{\mathrm{imp}}(t)\neq\emptyset$ and $\Delta l_{\mathrm{spatial}}(t)>0$, any non-spatially-tailored SLA-compliant baseline delivers $r_{\mathrm{imp}}(t) = \max_{j\in\mathcal{A}_i(t)} r_{i,j}^{\mathrm{req}}(t) > r_{i,j}^{\mathrm{SDN}}(t)$ to every clean AP $j \in \mathcal{A}_{\mathrm{cln}}(t)$. Subtracting residual unicast goodput $\rho_{\mathrm{uc},j}(t)R_{\mathrm{eff},j}^{\mathrm{uc}}(t)$ (assuming positive residual airtime on both systems) via~\eqref{eq:rho_mc_sdn}--\eqref{eq:rho_uc} and summing over $j \in \mathcal{A}_{\mathrm{cln}}(t)$ cancels $\rho_{\mathrm{int},j}, \rho_{\mathrm{admin},j}$, and systematic source airtime identically, yielding~\eqref{eq:clean_poison}. With uniform clean-cell parameters and fixed $A_{\mathrm{imp}}$, each clean AP contributes a constant positive summand, yielding exact $\Theta(A(t)-A_{\mathrm{imp}}(t))$ scaling (and fraction $(A-1)/A$ ranging from $3/4=75.0\%$ at $A=4$ to $63/64=98.4\%$ at $A=64$), while upstream leaf-trunk pruning saves the identical excess repair bitrate across all $A-A_{\mathrm{imp}}$ clean leaf trunks.
+
+\emph{Part~4 (80\,ms WAN-RTT Outage Deficit):} By Proposition~10(3) and Corollary~2(2), any sender-coupled scheme requires at least $\mathrm{RTT}_{\mathrm{WAN}} = 2\tau_{\mathrm{WAN}} = 80\,\mathrm{ms}$ to receive surge feedback and return escalated repair layers, spanning at least $\lceil \mathrm{RTT}_{\mathrm{WAN}}/T_{w,i}\rceil$ source blocks per surge. During each surge interval of length $\ge\mathrm{RTT}_{\mathrm{WAN}}$ where under-protection induces $\bar{e}_{\mathrm{def}}>\epsilon_{\mathrm{blk},i}$, the indicator in~\eqref{eq:cum_outage} equals $1$, contributing $\ge\mathrm{RTT}_{\mathrm{WAN}}$ outage-seconds per surge (total $\ge N_{\mathrm{surge}}\mathrm{RTT}_{\mathrm{WAN}}$). Under Bx-SDN (VNF), edge-resident repair layers up to $R_{\max,i}$ already arrive at $v_{\mathrm{src}}(i)$, so local OpenFlow rule updates finish in $\tau_{\mathrm{ctrl,loc}}+\tau_{\mathrm{TCAM}}\le 1.5\,\mathrm{ms}$ without WAN-induced deficit.
+
+\emph{Part~5 (2D Regime-of-Dominance Partition):} Comparing unicast/hybrid-NACK airtime against multicast+feedback follows directly from Proposition~11(1): for $\bar{u} > u_{\mathrm{cross}}^{\mathrm{NACK}}$, hybrid NACK-ARQ exceeds $\rho_{\mathrm{mc},j}^{\mathrm{SDN}}+\rho_{\mathrm{fb},j}^{\mathrm{ET}}$; likewise, under RFC~6085 M2U transmitting $K_{\mathrm{pkt},i}$ unshared unicast copies per subscriber at active airtime $\rho_{\mathrm{uc},1}(\psi) = K_{\mathrm{pkt},i}\tau_{\mathrm{uc,pkt}}(\psi)/[(1-l)T_{w,i}]$, total M2U airtime $\bar{u}\rho_{\mathrm{uc},1}(\psi)$ exceeds $\rho_{\mathrm{mc},j}^{\mathrm{SDN}}+\rho_{\mathrm{fb},j}^{\mathrm{ET}}$ iff $\bar{u} > u_{\mathrm{cross}}^{\mathrm{M2U}}$. Together with $\Delta l_{\mathrm{spatial}} > \Delta l_{\mathrm{cross}}$ ensuring $\Delta BW_{\mathrm{uc}}^{\mathrm{cln}}>0$ in~\eqref{eq:clean_poison}, every non-Bx-SDN family in Table~\ref{tab:twelve_archs} is strictly dominated on $\Omega_{\mathrm{Bx\text{-}SDN}}$: Edge-Only SDN Drop by wired pruning and Policy~CG-QC (Proposition~3, Corollary~2); Unprotected Multicast and Airtime-Matched Static by peak-loss SLA violation (Proposition~9); Oracle Static and Sender-Adaptive by~\eqref{eq:clean_poison} and 260\,s overhang; SAFEC by 260\,s overhang and absence of Policy~CG-QC floor; Per-Layer/Per-AP VLANs by STP/VID exhaustion and $\Theta(A)$ ingress blow-up (Corollary~4); NORM/Hybrid-NACK by $\mathrm{GRTT}$/flooding and $\bar{u}>u_{\mathrm{cross}}^{\mathrm{NACK}}$; and 802.11aa GCR-UR/BA by $(1+N_{\mathrm{UR}})\times$ airtime blow-up or $O(\bar{u})$ polling (Proposition~11(2)).
+
+\emph{Part~6 (900\,s Integrals and Quadrature):} On piecewise-constant trajectories over uniform epoch intervals $[t_{m-1}, t_m)$ of length $\Delta t$, left-endpoint Riemann sums match Lebesgue integrals identically; for $L_{\mathrm{lip}}$-Lipschitz continuous trajectories, total quadrature error is bounded by $\frac{1}{2}L_{\mathrm{lip}}T_{\mathrm{sim}}\Delta t = O(\Delta t)$. Integrating pointwise inequalities from Parts~2, 3, and Corollary~2 over $[0, T_{\mathrm{sim}}]$ and dividing by $8\times 10^9$ preserves strict ordering for $\mathcal{G}_{\mathrm{uc}}^{\mathrm{cum}}$ inside $\Omega_{\mathrm{Bx\text{-}SDN}}$ and non-negativity $\Delta\mathcal{G}_{\mathrm{wired}}^{\mathrm{cum}}(\mathrm{ref}) \ge 0$ unconditionally against Edge-Only SDN Drop, Oracle Static flooding, and Per-AP 802.1Q VLANs ($A \ge 2$). \hfill\IEEEQED
+
+\begin{thebibliography}{14}
+
+\bibitem{ref:rfc5510}
+J.~Lacan, V.~Roca, J.~Peltotalo, and S.~Peltotalo, ``Reed--Solomon forward error correction (FEC) schemes,'' IETF RFC~5510, Apr. 2009.
+
+\bibitem{ref:rfc6865}
+V.~Roca, M.~Cunche, J.~Lacan, A.~Bouabdallah, and K.~Matsuzono, ``Simple Reed--Solomon forward error correction (FEC) scheme for FECFRAME,'' IETF RFC~6865, Feb. 2013.
+
+\bibitem{ref:rfc6330}
+M.~Luby, A.~Shokrollahi, M.~Watson, T.~Stockhammer, and L.~Minder, ``RaptorQ forward error correction scheme for object delivery,'' IETF RFC~6330, Aug. 2011.
+
+\bibitem{ref:rfc6681}
+M.~Watson, T.~Stockhammer, and M.~Luby, ``Raptor forward error correction (FEC) schemes for FECFRAME,'' IETF RFC~6681, Aug. 2012.
+
+\bibitem{ref:itu_g652d}
+\emph{Characteristics of a Single-Mode Optical Fibre and Cable}, ITU-T Recommendation G.652.D, Nov. 2016.
+
+\bibitem{ref:onf_ts025}
+\emph{OpenFlow Switch Specification, Version~1.3.5}, Open Networking Foundation Tech. Spec. ONF TS-025, Mar. 2015.
+
+\bibitem{ref:rfc5740}
+B.~Adamson, C.~Bormann, M.~Handley, and J.~Macker, ``NACK-oriented reliable multicast (NORM) transport protocol,'' IETF RFC~5740, Nov. 2009.
+
+\bibitem{ref:rfc6085}
+S.~Gundavelli, M.~Townsley, O.~Troan, and W.~Dec, ``Address mapping of IPv6 multicast packets on Ethernet,'' IETF RFC~6085, Jan. 2011.
+
+\bibitem{ref:ieee80211}
+\emph{IEEE Standard for Information Technology---Wireless LAN Medium Access Control (MAC) and Physical Layer (PHY) Specifications}, IEEE Std 802.11-2020 (incl.\ IEEE~802.11aa-2012), Dec. 2020.
+
+\bibitem{ref:rfc6363}
+M.~Watson, A.~Begen, and V.~Roca, ``Forward error correction (FEC) framework,'' IETF RFC~6363, Oct. 2011.
+
+\bibitem{ref:rfc8085}
+L.~Eggert, G.~Fairhurst, and G.~Shepherd, ``UDP usage guidelines,'' IETF RFC~8085, Mar. 2017.
+
+\bibitem{ref:rfc3550}
+H.~Schulzrinne, S.~Casner, R.~Frederick, and V.~Jacobson, ``RTP: A transport protocol for real-time applications,'' IETF RFC~3550, Jul. 2003.
+
+\bibitem{ref:rfc3611}
+T.~Friedman, R.~Caceres, and A.~Clark, ``RTP control protocol extended reports (RTCP XR),'' IETF RFC~3611, Nov. 2003.
+
+\bibitem{ref:rfc3376}
+B.~Cain, S.~Deering, I.~Kouvelas, B.~Fenner, and A.~Thyagarajan, ``Internet group management protocol, version~3,'' IETF RFC~3376, Oct. 2002.
+
+\end{thebibliography}
+
+\end{document}
