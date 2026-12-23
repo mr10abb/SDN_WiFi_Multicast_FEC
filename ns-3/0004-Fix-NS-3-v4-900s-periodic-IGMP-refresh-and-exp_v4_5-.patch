@@ -1,0 +1,429 @@
+From 1ea5366be8a1cb54862616bbfdcdb9c394ba5a11 Mon Sep 17 00:00:00 2001
+From: Matthew Robinson <m.robinson20@herts.ac.uk>
+Date: Wed, 23 Dec 2026 11:28:10 +0000
+Subject: [PATCH] Fix NS-3 v4 900s periodic IGMP refresh and exp_v4_5 STA
+ departure quiesce
+
+---
+ .../model/nonsdn-wifi-ap-helper.cc            |  26 +++-
+ .../model/ue-fec-rx-and-mobility.cc           |  55 ++++++++
+ .../model/ue-fec-rx-and-mobility.h            |   2 +
+ .../model/v4-scenario-player.cc               | 124 +++++++++++++++---
+ .../model/v4-scenario-player.h                |   2 +
+ 5 files changed, 191 insertions(+), 18 deletions(-)
+
+diff --git a/contrib/sdn-multicast-fec/model/nonsdn-wifi-ap-helper.cc b/contrib/sdn-multicast-fec/model/nonsdn-wifi-ap-helper.cc
+index 5f2b254..dd8ed92 100644
+--- a/contrib/sdn-multicast-fec/model/nonsdn-wifi-ap-helper.cc
++++ b/contrib/sdn-multicast-fec/model/nonsdn-wifi-ap-helper.cc
+@@ -1831,6 +1831,30 @@ InstalledMultiClientUnicast NonSdnWifiApHelper::InstallLocalApSaturatedUnicastPr
+     return out;
+ }
+ 
++namespace {
++
++void SafePutPhyOff(Ptr<WifiPhy> phy, bool waitedSifs) {
++    if (!phy || phy->IsStateOff()) {
++        return;
++    }
++    if (Simulator::Now().IsZero()) {
++        phy->SetOffMode();
++        return;
++    }
++    if (!phy->IsStateIdle()) {
++        const Time delay = std::max(MicroSeconds(25), phy->GetDelayUntilIdle() + MicroSeconds(25));
++        Simulator::Schedule(delay, &SafePutPhyOff, phy, false);
++        return;
++    }
++    if (!waitedSifs) {
++        Simulator::Schedule(MicroSeconds(25), &SafePutPhyOff, phy, true);
++        return;
++    }
++    phy->SetOffMode();
++}
++
++} // namespace
++
+ void NonSdnWifiApHelper::SetApPowerState(InstalledWifiAp& ap, bool powerOn) {
+     if (!ap.wifiDev) {
+         return;
+@@ -1842,7 +1866,7 @@ void NonSdnWifiApHelper::SetApPowerState(InstalledWifiAp& ap, bool powerOn) {
+             apMac->SetAttribute("BeaconGeneration", BooleanValue(false));
+         }
+         if (phy && !phy->IsStateOff()) {
+-            phy->SetOffMode();
++            SafePutPhyOff(phy, false);
+         }
+     } else {
+         if (phy && phy->IsStateOff()) {
+diff --git a/contrib/sdn-multicast-fec/model/ue-fec-rx-and-mobility.cc b/contrib/sdn-multicast-fec/model/ue-fec-rx-and-mobility.cc
+index 4402dcb..6992cd2 100644
+--- a/contrib/sdn-multicast-fec/model/ue-fec-rx-and-mobility.cc
++++ b/contrib/sdn-multicast-fec/model/ue-fec-rx-and-mobility.cc
+@@ -224,6 +224,9 @@ void UeMulticastFecClientApp::ForceReassociateChannel(uint16_t newChannelNum, ui
+         return;
+     }
+     Ptr<WifiPhy> phy = m_staWifiDev->GetPhy();
++    if (phy->IsStateOff()) {
++        return;
++    }
+     const uint8_t curChan = phy->GetChannelNumber();
+ 
+     if (m_running) {
+@@ -231,6 +234,16 @@ void UeMulticastFecClientApp::ForceReassociateChannel(uint16_t newChannelNum, ui
+     }
+ 
+     if (newChannelNum > 0U && curChan != static_cast<uint8_t>(newChannelNum)) {
++        if (!phy->IsStateIdle()) {
++            const Time retryDelay = std::max(MicroSeconds(25), phy->GetDelayUntilIdle() + MicroSeconds(25));
++            Simulator::Schedule(retryDelay,
++                                &UeMulticastFecClientApp::ForceReassociateChannel,
++                                this,
++                                newChannelNum,
++                                newApId);
++            return;
++        }
++        phy->SetAttribute("ChannelSwitchDelay", TimeValue(Seconds(0)));
+         phy->SetOperatingChannel(WifiPhy::ChannelTuple{static_cast<uint8_t>(newChannelNum),
+                                                        phy->GetChannelWidth(),
+                                                        static_cast<int>(phy->GetPhyBand()),
+@@ -365,6 +378,14 @@ void UeMulticastFecClientApp::StartApplication() {
+                                         this);
+     }
+ 
++    Simulator::Cancel(m_igmpRefreshTimer);
++    const double igmpDitherSec =
++        static_cast<double>((static_cast<uint64_t>(m_ueId) * 2654435761ULL) % 10000ULL) * 1e-3;
++    m_igmpRefreshTimer = Simulator::Schedule(
++        Seconds(120.0 + igmpDitherSec),
++        &UeMulticastFecClientApp::OnPeriodicIgmpQueryRefresh,
++        this);
++
+     if (m_silentStopTime > Seconds(0) && m_silentStopTime > Simulator::Now()) {
+         m_silentStopEvent = Simulator::Schedule(m_silentStopTime - Simulator::Now(),
+                                                 &UeMulticastFecClientApp::SilentDepart,
+@@ -383,6 +404,7 @@ void UeMulticastFecClientApp::SilentDepart() {
+     Simulator::Cancel(m_fbTimer);
+     Simulator::Cancel(m_silentStopEvent);
+     Simulator::Cancel(m_vlanRebindEvent);
++    Simulator::Cancel(m_igmpRefreshTimer);
+     m_vlanRebindActive = false;
+ 
+     for (auto& kv : m_flowStates) {
+@@ -427,6 +449,7 @@ void UeMulticastFecClientApp::StopApplication() {
+ 
+     Simulator::Cancel(m_fbTimer);
+     Simulator::Cancel(m_vlanRebindEvent);
++    Simulator::Cancel(m_igmpRefreshTimer);
+     m_vlanRebindActive = false;
+ 
+     std::vector<uint16_t> activeFlows;
+@@ -1401,6 +1424,38 @@ void UeMulticastFecClientApp::OnHandoverComplete() {
+     }
+ }
+ 
++void UeMulticastFecClientApp::OnPeriodicIgmpQueryRefresh() {
++    if (!m_running || m_silentDeparted) {
++        return;
++    }
++    if (m_isAssociated && !m_flowStates.empty()) {
++        if (m_perApStaticVlanMode) {
++            if (!m_vlanRebindActive) {
++                for (const auto& kv : m_flowStates) {
++                    SendIgmpv2Report(
++                        MakePerApVlanGroup(m_currentApId, kv.second.flow.flowId), true);
++                }
++            }
++        } else {
++            for (const auto& kv : m_flowStates) {
++                const FlowRxState& st = kv.second;
++                SendIgmpv2Report(MakeFlowSourceGroup(st.flow.flowId), true);
++                if (!m_safecPerLayerIgmp) {
++                    SendIgmpv2Report(MakeFlowRepairGroup(st.flow.flowId), true);
++                } else {
++                    for (uint16_t n = 1; n <= st.safecTargetLayers; ++n) {
++                        SendIgmpv2Report(MakeSafecLayerGroup(st.flow.flowId, n), true);
++                    }
++                }
++            }
++        }
++    }
++    m_igmpRefreshTimer = Simulator::Schedule(
++        Seconds(125.0),
++        &UeMulticastFecClientApp::OnPeriodicIgmpQueryRefresh,
++        this);
++}
++
+ void UeMulticastFecClientApp::ScheduleNextFeedback(bool immediate, double customDelaySec) {
+     if (!m_running || m_fbSchema.v4FeedbackProtocol == V4FeedbackProtocol::NONE ||
+         m_fbSchema.sampleProb <= 0.0) {
+diff --git a/contrib/sdn-multicast-fec/model/ue-fec-rx-and-mobility.h b/contrib/sdn-multicast-fec/model/ue-fec-rx-and-mobility.h
+index 8bdfba3..5176fcd 100644
+--- a/contrib/sdn-multicast-fec/model/ue-fec-rx-and-mobility.h
++++ b/contrib/sdn-multicast-fec/model/ue-fec-rx-and-mobility.h
+@@ -203,6 +203,7 @@ class UeMulticastFecClientApp : public Application {
+     void OnStaAssoc(Mac48Address bssid);
+     void OnStaDeAssoc(Mac48Address bssid);
+     void OnHandoverComplete();
++    void OnPeriodicIgmpQueryRefresh();
+     void SilentDepart();
+ 
+     void ScheduleNextFeedback(bool immediate, double customDelaySec = -1.0);
+@@ -246,6 +247,7 @@ class UeMulticastFecClientApp : public Application {
+     EventId  m_fbTimer;
+     EventId  m_silentStopEvent;
+     EventId  m_vlanRebindEvent;
++    EventId  m_igmpRefreshTimer;
+     uint16_t m_reportSeq = 0;
+     Time     m_lastFeedbackSendTime = Seconds(-1e9);
+     bool     m_emergencyPending     = false;
+diff --git a/contrib/sdn-multicast-fec/model/v4-scenario-player.cc b/contrib/sdn-multicast-fec/model/v4-scenario-player.cc
+index fde6a9f..14754f6 100644
+--- a/contrib/sdn-multicast-fec/model/v4-scenario-player.cc
++++ b/contrib/sdn-multicast-fec/model/v4-scenario-player.cc
+@@ -460,10 +460,15 @@ TopologyBuildConfig V4ScenarioSpec::ToTopologyBuildConfig(
+         cfg.perUeInitialChannel.resize(ues.size());
+         cfg.perUeInitialStandard.resize(ues.size());
+ 
+-        auto isApPoweredAt0 = [&](uint16_t apId) -> bool {
++        auto isApPoweredAtTime = [&](uint16_t apId, double tSec) -> bool {
+             auto tlIt = apTimelines.find(apId);
+             if (tlIt != apTimelines.end() && !tlIt->second.apPowerOn.empty()) {
+-                return tlIt->second.apPowerOn[0] != 0U;
++                const double gridStep = std::max(0.1, dtGridSec);
++                const size_t gIdx     = static_cast<size_t>(std::clamp(
++                    std::floor(std::max(0.0, tSec) / gridStep),
++                    0.0,
++                    static_cast<double>(tlIt->second.apPowerOn.size() - 1U)));
++                return tlIt->second.apPowerOn[gIdx] != 0U;
+             }
+             return true;
+         };
+@@ -473,7 +478,7 @@ TopologyBuildConfig V4ScenarioSpec::ToTopologyBuildConfig(
+             const uint16_t initApId =
+                 !ue.apAssoc.empty() ? ue.apAssoc.front().apId : aps.front().apId;
+             size_t idx = 0U;
+-            if (!isApPoweredAt0(initApId)) {
++            if (!isApPoweredAtTime(initApId, ue.joinSec)) {
+                 const bool hasPos = !ue.x.empty() && !ue.y.empty() && !ue.z.empty();
+                 const Vector uePos =
+                     hasPos ? Vector(ue.x[0], ue.y[0], ue.z[0]) : Vector(0.0, 0.0, 0.0);
+@@ -481,7 +486,7 @@ TopologyBuildConfig V4ScenarioSpec::ToTopologyBuildConfig(
+                 size_t bestIdx    = 0U;
+                 bool foundPowered = false;
+                 for (size_t aIdx = 0; aIdx < aps.size(); ++aIdx) {
+-                    if (!isApPoweredAt0(aps[aIdx].apId)) {
++                    if (!isApPoweredAtTime(aps[aIdx].apId, ue.joinSec)) {
+                         continue;
+                     }
+                     const double d = hasPos ? CalculateDistance(uePos, aps[aIdx].position) : 0.0;
+@@ -491,6 +496,19 @@ TopologyBuildConfig V4ScenarioSpec::ToTopologyBuildConfig(
+                         foundPowered = true;
+                     }
+                 }
++                if (!foundPowered) {
++                    for (size_t aIdx = 0; aIdx < aps.size(); ++aIdx) {
++                        if (!isApPoweredAtTime(aps[aIdx].apId, 0.0)) {
++                            continue;
++                        }
++                        const double d = hasPos ? CalculateDistance(uePos, aps[aIdx].position) : 0.0;
++                        if (!foundPowered || d < bestDist) {
++                            bestDist     = d;
++                            bestIdx      = aIdx;
++                            foundPowered = true;
++                        }
++                    }
++                }
+                 if (foundPowered) {
+                     idx = bestIdx;
+                 } else {
+@@ -1015,6 +1033,7 @@ void V4TimelinePlayer::Configure(const V4ScenarioSpec& spec,
+     m_ueCurrentApId.assign(numUes, m_installedAps.empty() ? 1U : m_installedAps.front().apId);
+     m_ueOutlierActive.assign(numUes, false);
+     m_ueActive.assign(numUes, false);
++    m_ueDeparted.assign(numUes, false);
+ 
+     for (uint32_t u = 0; u < numUes; ++u) {
+         const auto& ue = m_spec.ues[u];
+@@ -1336,6 +1355,9 @@ void V4TimelinePlayer::HandleUeJoinLeave(uint32_t ueIdx, bool joined) {
+     }
+     m_ueActive[ueIdx] = joined;
+     if (!joined) {
++        if (ueIdx < m_ueDeparted.size()) {
++            m_ueDeparted[ueIdx] = true;
++        }
+         m_scheduledEvents.push_back(Simulator::Schedule(
+             Seconds(0.25), &V4TimelinePlayer::SetUeRadioPower, this, ueIdx, false));
+     }
+@@ -1344,6 +1366,30 @@ void V4TimelinePlayer::HandleUeJoinLeave(uint32_t ueIdx, bool joined) {
+     }
+ }
+ 
++namespace {
++
++void DeferSetOffAfterQuietSifs(Ptr<WifiPhy> phy, bool waitedSifs) {
++    if (!phy || phy->IsStateOff()) {
++        return;
++    }
++    if (Simulator::Now().IsZero()) {
++        phy->SetOffMode();
++        return;
++    }
++    if (!phy->IsStateIdle()) {
++        const Time delay = std::max(MicroSeconds(25), phy->GetDelayUntilIdle() + MicroSeconds(25));
++        Simulator::Schedule(delay, &DeferSetOffAfterQuietSifs, phy, false);
++        return;
++    }
++    if (!waitedSifs) {
++        Simulator::Schedule(MicroSeconds(25), &DeferSetOffAfterQuietSifs, phy, true);
++        return;
++    }
++    phy->SetOffMode();
++}
++
++} // namespace
++
+ void V4TimelinePlayer::SetUeRadioPower(uint32_t ueIdx, bool powerOn) {
+     if (ueIdx >= m_ueWifiDevices.GetN()) {
+         return;
+@@ -1353,18 +1399,33 @@ void V4TimelinePlayer::SetUeRadioPower(uint32_t ueIdx, bool powerOn) {
+     if (!phy) {
+         return;
+     }
++    phy->SetAttribute("ChannelSwitchDelay", TimeValue(Seconds(0)));
+     if (!powerOn) {
+-        if (!phy->IsStateOff()) {
+-            if (phy->IsStateSwitching()) {
+-                m_scheduledEvents.push_back(Simulator::Schedule(
+-                    phy->GetDelayUntilIdle() + MicroSeconds(1),
+-                    &V4TimelinePlayer::SetUeRadioPower,
+-                    this,
+-                    ueIdx,
+-                    false));
+-                return;
++        if (Simulator::Now().IsZero()) {
++            if (!phy->IsStateOff()) {
++                phy->SetOffMode();
+             }
+-            phy->SetOffMode();
++            return;
++        }
++        // Stage A: keep PHY in IDLE so StaWifiMac::MissedBeacons -> Disassociated drains cleanly
++        // without double-calling WifiPhy::SetOffMode() on an already-OFF PHY.
++        phy->SetRxSensitivity(100.0);
++        phy->SetCcaEdThreshold(100.0);
++        for (const auto& ap : m_installedAps) {
++            ApplyOutlierLossForAp(ueIdx, ap.apId, 200.0);
++        }
++        if (Ptr<StaWifiMac> staMac = DynamicCast<StaWifiMac>(wifiDev->GetMac())) {
++            staMac->SetSsid(Ssid("__departed_ue__"));
++            staMac->SetAttribute("ActiveProbing", BooleanValue(false));
++            staMac->SetAttribute("WaitBeaconTimeout", TimeValue(Seconds(10000)));
++            staMac->SetAttribute("ProbeRequestTimeout", TimeValue(Seconds(10000)));
++            staMac->SetAttribute("AssocRequestTimeout", TimeValue(Seconds(10000)));
++            staMac->SetAttribute("PmModeSwitchTimeout", TimeValue(Seconds(10000)));
++        }
++        // Stage B: power PHY OFF after beaconWatchdog (MaxMissedBeacons ~1.024s) & assoc timeout.
++        if (Simulator::Now().GetSeconds() + 2.5 < GetTotalSimStopSec() - 0.05) {
++            m_scheduledEvents.push_back(Simulator::Schedule(
++                Seconds(2.5), &V4TimelinePlayer::FinalizeDepartedUeRadioOff, this, ueIdx));
+         }
+         return;
+     }
+@@ -1375,11 +1436,33 @@ void V4TimelinePlayer::SetUeRadioPower(uint32_t ueIdx, bool powerOn) {
+         const uint16_t targetApId = m_ueCurrentApId[ueIdx];
+         auto apIt                 = m_apIdToIndex.find(targetApId);
+         if (apIt != m_apIdToIndex.end()) {
+-            SwitchUePhyChannel(ueIdx, m_installedAps[apIt->second].channelNum);
++            const uint16_t targetCh = m_installedAps[apIt->second].channelNum;
++            const bool alreadyOnTarget =
++                phy->GetOperatingChannel().IsSet() &&
++                phy->GetOperatingChannel().GetNumber() == static_cast<uint8_t>(targetCh);
++            if (!alreadyOnTarget) {
++                m_scheduledEvents.push_back(Simulator::Schedule(
++                    MicroSeconds(25),
++                    &V4TimelinePlayer::SwitchUePhyChannel,
++                    this,
++                    ueIdx,
++                    targetCh));
++            }
+         }
+     }
+ }
+ 
++void V4TimelinePlayer::FinalizeDepartedUeRadioOff(uint32_t ueIdx) {
++    if (ueIdx >= m_ueWifiDevices.GetN()) {
++        return;
++    }
++    Ptr<WifiNetDevice> wifiDev = DynamicCast<WifiNetDevice>(m_ueWifiDevices.Get(ueIdx));
++    Ptr<WifiPhy> phy           = wifiDev ? wifiDev->GetPhy() : nullptr;
++    if (phy && !phy->IsStateOff()) {
++        DeferSetOffAfterQuietSifs(phy, false);
++    }
++}
++
+ uint16_t V4TimelinePlayer::FindNearestPoweredApId(uint32_t ueIdx, uint16_t excludeApId) const {
+     if (ueIdx >= m_ueNodes.GetN() || m_installedAps.empty()) {
+         return 0U;
+@@ -1410,6 +1493,9 @@ void V4TimelinePlayer::SwitchUeToAp(uint32_t ueIdx, uint16_t targetApId, bool /*
+     if (ueIdx >= m_ueCurrentApId.size()) {
+         return;
+     }
++    if (ueIdx < m_ueDeparted.size() && m_ueDeparted[ueIdx]) {
++        return;
++    }
+ 
+     uint16_t actualApId = targetApId;
+     if (!IsApPoweredOn(actualApId)) {
+@@ -1452,6 +1538,9 @@ void V4TimelinePlayer::SwitchUePhyChannel(uint32_t ueIdx, uint16_t targetChannel
+     if (ueIdx >= m_ueWifiDevices.GetN()) {
+         return;
+     }
++    if (ueIdx < m_ueDeparted.size() && m_ueDeparted[ueIdx]) {
++        return;
++    }
+     Ptr<WifiNetDevice> wifiDev = DynamicCast<WifiNetDevice>(m_ueWifiDevices.Get(ueIdx));
+     if (!wifiDev) {
+         return;
+@@ -1464,8 +1553,8 @@ void V4TimelinePlayer::SwitchUePhyChannel(uint32_t ueIdx, uint16_t targetChannel
+         phy->GetOperatingChannel().GetNumber() == static_cast<uint8_t>(targetChannel)) {
+         return;
+     }
+-    if (phy->IsStateSwitching()) {
+-        const Time retryDelay = phy->GetDelayUntilIdle() + MicroSeconds(1);
++    if (!phy->IsStateIdle()) {
++        const Time retryDelay = std::max(MicroSeconds(25), phy->GetDelayUntilIdle() + MicroSeconds(25));
+         m_scheduledEvents.push_back(Simulator::Schedule(
+             retryDelay, &V4TimelinePlayer::SwitchUePhyChannel, this, ueIdx, targetChannel));
+         return;
+@@ -1479,6 +1568,7 @@ void V4TimelinePlayer::SwitchUePhyChannel(uint32_t ueIdx, uint16_t targetChannel
+                   20U,
+                   phy->GetStandard(),
+                   WIFI_PHY_BAND_5GHZ);
++    phy->SetAttribute("ChannelSwitchDelay", TimeValue(Seconds(0)));
+     phy->SetOperatingChannel(opChannel);
+ }
+ 
+diff --git a/contrib/sdn-multicast-fec/model/v4-scenario-player.h b/contrib/sdn-multicast-fec/model/v4-scenario-player.h
+index 8d1e406..b5fcef5 100644
+--- a/contrib/sdn-multicast-fec/model/v4-scenario-player.h
++++ b/contrib/sdn-multicast-fec/model/v4-scenario-player.h
+@@ -223,6 +223,7 @@ class V4TimelinePlayer : public Object {
+     void SwitchUeToAp(uint32_t ueIdx, uint16_t targetApId, bool isFailover);
+     void SwitchUePhyChannel(uint32_t ueIdx, uint16_t targetChannel);
+     void SetUeRadioPower(uint32_t ueIdx, bool powerOn);
++    void FinalizeDepartedUeRadioOff(uint32_t ueIdx);
+     void SetUeOutlierActive(uint32_t ueIdx, bool active);
+     void ApplyOutlierLossForAp(uint32_t ueIdx, uint16_t apId, double lossDb);
+     uint16_t FindNearestPoweredApId(uint32_t ueIdx, uint16_t excludeApId) const;
+@@ -249,6 +250,7 @@ class V4TimelinePlayer : public Object {
+     std::vector<uint16_t>                      m_ueCurrentApId;
+     std::vector<bool>                          m_ueOutlierActive;
+     std::vector<bool>                          m_ueActive;
++    std::vector<bool>                          m_ueDeparted;
+     std::vector<EventId>                       m_scheduledEvents;
+ 
+     FlowUpdateCallback                         m_flowUpdateCb;
+-- 
+2.43.0
+

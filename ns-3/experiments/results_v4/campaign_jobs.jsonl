@@ -1,0 +1,25 @@
+{"ts_utc": "2026-12-22T23:54:22Z", "milestone": "M1_core8_n1", "exp_id": "exp_v4_5", "seed": 101, "arch": "unprotected_multicast", "status": "failed", "wall_sec": 10083.47, "peak_rss_mb": 105.3, "returncode": 134, "stderr_tail": "msg=\"Invalid WifiPhy state.\", +765.993211227s 41 file=/home/mr14aco/SDN_WiFi_Multicast_FEC/ns-3/ns-3.40/src/wifi/model/wifi-phy-state-helper.cc, line=655\nNS_FATAL, terminating\nterminate called without an active exception\n"}
+{"ts_utc": "2026-12-23T00:30:07Z", "milestone": "M1_core8_n1", "exp_id": "exp_v4_5", "seed": 101, "arch": "oracle_static_fec", "status": "failed", "wall_sec": 2145.42, "peak_rss_mb": 54.7, "returncode": 143, "stderr_tail": ""}
+{"ts_utc": "2026-12-23T00:30:07Z", "milestone": "M1_core8_n1", "exp_id": "exp_v4_5", "seed": 101, "arch": "bx_sdn_cooperative", "status": "failed", "wall_sec": 12228.96, "peak_rss_mb": 126.6, "returncode": 143, "stderr_tail": ""}
+{"ts_utc": "2026-12-23T00:30:07Z", "milestone": "M1_core8_n1", "exp_id": "exp_v4_5", "seed": 101, "arch": "bx_sdn_vnf", "status": "failed", "wall_sec": 12228.98, "peak_rss_mb": 139.2, "returncode": 143, "stderr_tail": ""}
+{"ts_utc": "2026-12-23T00:30:07Z", "milestone": "M1_core8_n1", "exp_id": "exp_v4_5", "seed": 101, "arch": "edge_only_sdn_drop", "status": "failed", "wall_sec": 12228.92, "peak_rss_mb": 129.3, "returncode": 143, "stderr_tail": ""}
+{"ts_utc": "2026-12-23T01:44:49Z", "milestone": "M1_core8_n1", "exp_id": "exp_v4_1", "seed": 101, "arch": "unprotected_multicast", "status": "ok", "wall_sec": 16711.18, "peak_rss_mb": 144.6}
+{"ts_utc": "2026-12-23T02:41:48Z", "milestone": "M1_core8_n1", "exp_id": "exp_v4_1", "seed": 101, "arch": "oracle_static_fec", "status": "ok", "wall_sec": 20130.25, "peak_rss_mb": 147.9}
+{"ts_utc": "2026-12-23T03:49:42Z", "milestone": "M1_core8_n1", "exp_id": "exp_v4_2", "seed": 101, "arch": "unprotected_multicast", "status": "ok", "wall_sec": 24204.29, "peak_rss_mb": 109.0}
+{"ts_utc": "2026-12-23T04:04:03Z", "milestone": "M1_core8_n1", "exp_id": "exp_v4_3", "seed": 101, "arch": "oracle_static_fec", "status": "ok", "wall_sec": 8353.55, "peak_rss_mb": 64.1}
+{"ts_utc": "2026-12-23T04:06:59Z", "milestone": "M1_core8_n1", "exp_id": "exp_v4_4", "seed": 101, "arch": "oracle_static_fec", "status": "ok", "wall_sec": 25241.08, "peak_rss_mb": 106.3}
+{"ts_utc": "2026-12-23T04:19:03Z", "milestone": "M1_core8_n1", "exp_id": "exp_v4_3", "seed": 101, "arch": "unprotected_multicast", "status": "ok", "wall_sec": 13735.82, "peak_rss_mb": 63.8}
+{"ts_utc": "2026-12-23T05:05:41Z", "milestone": "M1_core8_n1", "exp_id": "exp_v4_4", "seed": 101, "arch": "unprotected_multicast", "status": "ok", "wall_sec": 28763.45, "peak_rss_mb": 109.0}
+{"ts_utc": "2026-12-23T06:10:38Z", "milestone": "M1_core8_n1", "exp_id": "exp_v4_3", "seed": 101, "arch": "sender_adaptive_fec", "status": "ok", "wall_sec": 12529.68, "peak_rss_mb": 66.3}
+{"ts_utc": "2026-12-23T06:21:18Z", "milestone": "M1_core8_n1", "exp_id": "exp_v4_2", "seed": 101, "arch": "oracle_static_fec", "status": "ok", "wall_sec": 33300.21, "peak_rss_mb": 111.7}
+{"ts_utc": "2026-12-23T06:27:50Z", "milestone": "M1_core8_n1", "exp_id": "exp_v4_5", "seed": 101, "arch": "per_ap_static_vlan", "status": "ok", "wall_sec": 21462.64, "peak_rss_mb": 89.7}
+{"ts_utc": "2026-12-23T06:41:35Z", "milestone": "M1_core8_n1", "exp_id": "exp_v4_5", "seed": 101, "arch": "in_ap_m2u", "status": "ok", "wall_sec": 22287.49, "peak_rss_mb": 102.6}
+{"ts_utc": "2026-12-23T08:30:35Z", "milestone": "M1_core8_n1", "exp_id": "exp_v4_2", "seed": 101, "arch": "sender_adaptive_fec", "status": "ok", "wall_sec": 41056.94, "peak_rss_mb": 109.4}
+{"ts_utc": "2026-12-23T08:33:26Z", "milestone": "M1_core8_n1", "exp_id": "exp_v4_2", "seed": 101, "arch": "in_ap_m2u", "status": "ok", "wall_sec": 41228.11, "peak_rss_mb": 103.9}
+{"ts_utc": "2026-12-23T09:00:15Z", "milestone": "M1_core8_n1", "exp_id": "exp_v4_1", "seed": 101, "arch": "in_ap_m2u", "status": "ok", "wall_sec": 42836.9, "peak_rss_mb": 124.5}
+{"ts_utc": "2026-12-23T09:12:54Z", "milestone": "M1_core8_n1", "exp_id": "exp_v4_5", "seed": 101, "arch": "sender_adaptive_fec", "status": "ok", "wall_sec": 31367.22, "peak_rss_mb": 110.2}
+{"ts_utc": "2026-12-23T09:23:40Z", "milestone": "M1_core8_n1", "exp_id": "exp_v4_3", "seed": 101, "arch": "in_ap_m2u", "status": "ok", "wall_sec": 20037.77, "peak_rss_mb": 65.9}
+{"ts_utc": "2026-12-23T09:31:39Z", "milestone": "M1_core8_n1", "exp_id": "exp_v4_1", "seed": 101, "arch": "sender_adaptive_fec", "status": "ok", "wall_sec": 44720.95, "peak_rss_mb": 150.6}
+{"ts_utc": "2026-12-23T09:34:54Z", "milestone": "M2_all17_n1", "exp_id": "exp_v4_2", "seed": 101, "arch": "hybrid_unicast_nack", "status": "ok", "wall_sec": 19851.48, "peak_rss_mb": 113.2}
+{"ts_utc": "2026-12-23T09:37:46Z", "milestone": "M1_core8_n1", "exp_id": "exp_v4_4", "seed": 101, "arch": "in_ap_m2u", "status": "ok", "wall_sec": 45087.98, "peak_rss_mb": 101.0}
+{"ts_utc": "2026-12-23T10:47:14Z", "milestone": "M2_all17_n1", "exp_id": "exp_v4_1", "seed": 101, "arch": "hybrid_unicast_nack", "status": "ok", "wall_sec": 23290.75, "peak_rss_mb": 146.7}

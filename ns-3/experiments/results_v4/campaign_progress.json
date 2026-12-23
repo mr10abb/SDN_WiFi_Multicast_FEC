@@ -1,0 +1,120 @@
+{
+  "updated_utc": "2026-12-23T11:25:49Z",
+  "started_utc": "2026-12-22T21:06:18Z",
+  "state": "interrupted",
+  "smart_figure_order": true,
+  "workers": 16,
+  "elapsed_hours": 14.325,
+  "counts": {
+    "total": 2550,
+    "done": 45,
+    "ok": 20,
+    "skipped": 25,
+    "failed": 5,
+    "cancelled": 2500,
+    "in_flight": 0,
+    "remaining": 2505
+  },
+  "throughput_sim_s_per_wall_s": 0.3549,
+  "throughput_source": "empirical",
+  "peak_rss_mb": 150.6,
+  "last_wave_aggregation_utc": "2026-12-23T11:25:49Z",
+  "per_exp_done": {
+    "exp_v4_1": 11,
+    "exp_v4_2": 12,
+    "exp_v4_3": 10,
+    "exp_v4_4": 9,
+    "exp_v4_5": 3
+  },
+  "per_exp_total": {
+    "exp_v4_1": 510,
+    "exp_v4_2": 510,
+    "exp_v4_3": 510,
+    "exp_v4_4": 510,
+    "exp_v4_5": 510
+  },
+  "milestones": [
+    {
+      "name": "M1_core8_n1",
+      "done": 34,
+      "total": 40,
+      "cumulative_done": 34,
+      "cumulative_total": 40,
+      "status": "in_progress",
+      "eta_hours_cumulative": 4.3
+    },
+    {
+      "name": "M2_all17_n1",
+      "done": 11,
+      "total": 45,
+      "cumulative_done": 45,
+      "cumulative_total": 85,
+      "status": "in_progress",
+      "eta_hours_cumulative": 28.65
+    },
+    {
+      "name": "M3_core8_n3",
+      "done": 0,
+      "total": 80,
+      "cumulative_done": 45,
+      "cumulative_total": 165,
+      "status": "pending",
+      "eta_hours_cumulative": 85.95
+    },
+    {
+      "name": "M4_all17_n3",
+      "done": 0,
+      "total": 90,
+      "cumulative_done": 45,
+      "cumulative_total": 255,
+      "status": "pending",
+      "eta_hours_cumulative": 150.41
+    },
+    {
+      "name": "M5_core8_n5",
+      "done": 0,
+      "total": 80,
+      "cumulative_done": 45,
+      "cumulative_total": 335,
+      "status": "pending",
+      "eta_hours_cumulative": 207.71
+    },
+    {
+      "name": "M6_wave1_all17_n5",
+      "done": 0,
+      "total": 90,
+      "cumulative_done": 45,
+      "cumulative_total": 425,
+      "status": "pending",
+      "eta_hours_cumulative": 272.17
+    },
+    {
+      "name": "M7_wave2_all17_n10",
+      "done": 0,
+      "total": 425,
+      "cumulative_done": 45,
+      "cumulative_total": 850,
+      "status": "pending",
+      "eta_hours_cumulative": 576.58
+    },
+    {
+      "name": "M8_wave3_all17_n15",
+      "done": 0,
+      "total": 425,
+      "cumulative_done": 45,
+      "cumulative_total": 1275,
+      "status": "pending",
+      "eta_hours_cumulative": 880.99
+    },
+    {
+      "name": "M9_full30_all17_n30",
+      "done": 0,
+      "total": 1275,
+      "cumulative_done": 45,
+      "cumulative_total": 2550,
+      "status": "pending",
+      "eta_hours_cumulative": 1794.2
+    }
+  ],
+  "active_jobs": []
+}
