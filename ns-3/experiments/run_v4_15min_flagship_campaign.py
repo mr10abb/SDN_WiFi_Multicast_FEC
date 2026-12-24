@@ -27,7 +27,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Set, Tuple
 
-REPO_ROOT = Path("/home/mr14aco/SDN_WiFi_Multicast_FEC")
+REPO_ROOT = Path(__file__).resolve().parents[2]
 NS3_ROOT = REPO_ROOT / "ns-3" / "ns-3.40"
 EXAMPLES_BUILD_DIR = NS3_ROOT / "build" / "contrib" / "sdn-multicast-fec" / "examples"
 NS3_LIB_DIR = NS3_ROOT / "build" / "lib"
